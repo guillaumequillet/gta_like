@@ -1,0 +1,106 @@
+# Assemble des triangles pour OpenGL.
+# Chaque sommet : position (x, y, z), texture (u, v), normale (nx, ny, nz),
+# couleur (r, g, b, a) qui multiplie la texture -> 12 nombres.
+#
+# Repère du monde : x vers la droite, y vers le BAS de l'écran, z vers le haut.
+class Mesh
+  FLOATS = 12
+  WHITE = [1.0, 1.0, 1.0, 1.0].freeze
+  UP = [0.0, 0.0, 1.0].freeze
+  NORMALS = { north: [0.0, -1.0, 0.0], south: [0.0, 1.0, 0.0],
+              west: [-1.0, 0.0, 0.0], east: [1.0, 0.0, 0.0] }.freeze
+
+  attr_reader :data
+
+  def initialize
+    @data = []
+  end
+
+  def count = @data.size / FLOATS
+  def empty? = @data.empty?
+
+  # Quadrilatère : p0, p1 en haut de l'image, p2, p3 en bas.
+  # c_top / c_bottom : couleurs des sommets du haut / du bas (dégradé possible).
+  def quad(p0, p1, p2, p3, uv, normal, c_top = WHITE, c_bottom = c_top)
+    u0, v0, u1, v1 = uv
+    [[p0, u0, v0, c_top], [p1, u1, v0, c_top], [p2, u1, v1, c_bottom],
+     [p0, u0, v0, c_top], [p2, u1, v1, c_bottom], [p3, u0, v1, c_bottom]].each do |p, u, v, c|
+      @data.push(p[0], p[1], p[2], u, v, normal[0], normal[1], normal[2], c[0], c[1], c[2], c[3])
+    end
+  end
+
+  # Rectangle horizontal à la hauteur z (haut de l'image vers le nord).
+  def flat(x0, y0, x1, y1, z, uv, color = WHITE)
+    quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], uv, UP, color)
+  end
+
+  # Rectangle horizontal tourné (angle Gosu en degrés : 0 = haut de l'image
+  # vers le nord), centré en (x, y), de taille w x h.
+  def flat_rot(x, y, z, w, h, angle, uv, color = WHITE)
+    a = angle * Math::PI / 180
+    fx = Math.sin(a)  # "haut" de l'image
+    fy = -Math.cos(a)
+    rx = -fy          # "droite" de l'image
+    ry = fx
+    hw = w / 2.0
+    hh = h / 2.0
+    corner = ->(sx, sy) { [x + rx * sx * hw + fx * sy * hh, y + ry * sx * hw + fy * sy * hh, z] }
+    quad(corner.(-1, 1), corner.(1, 1), corner.(1, -1), corner.(-1, -1), uv, UP, color)
+  end
+
+  # Image debout ("billboard") posée au sol en (x, y), face à la caméra :
+  # (rx, ry) = direction "droite de l'écran" au sol. mirror : image retournée.
+  def billboard(x, y, w, h, rx, ry, uv, mirror = false, color = WHITE)
+    u0, v0, u1, v1 = uv
+    u0, u1 = u1, u0 if mirror
+    hx = rx * w / 2.0
+    hy = ry * w / 2.0
+    quad([x - hx, y - hy, h], [x + hx, y + hy, h], [x + hx, y + hy, 0], [x - hx, y - hy, 0],
+         [u0, v0, u1, v1], UP, color)
+  end
+
+  # Boîte de (x0, y0) à (x1, y1), de la hauteur z0 à z1.
+  # sides : { côté => [uv, couleur] } pour les 4 côtés ; top : [uv, couleur].
+  # (pas de dessous : on ne le voit jamais d'en haut)
+  def box(x0, y0, x1, y1, z0, z1, sides, top)
+    faces = {
+      south: [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]],
+      north: [[x1, y0, z1], [x0, y0, z1], [x0, y0, z0], [x1, y0, z0]],
+      west:  [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]],
+      east:  [[x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0]]
+    }
+    faces.each do |side, pts|
+      uv, color = sides.fetch(side)
+      quad(*pts, uv, NORMALS[side], color)
+    end
+    uv, color = top
+    flat(x0, y0, x1, y1, z1, uv, color)
+  end
+
+  # Boîte allongée selon un axe quelconque : de "base" sur "length" pixels
+  # dans la direction "axis" (vecteur unitaire 3D), section carrée de demi-côté
+  # "half". "side" : un vecteur perpendiculaire à l'axe (orientation de la section).
+  def beam(base, axis, length, half, side, uv, color)
+    up = [axis[1] * side[2] - axis[2] * side[1], axis[2] * side[0] - axis[0] * side[2],
+          axis[0] * side[1] - axis[1] * side[0]] # troisième direction
+    neg = ->(v) { v.map(&:-@) }
+    # point : à t le long de l'axe, décalé de n * half (la face) et d * k * half (en travers)
+    at = ->(t, n, d, k) { (0..2).map { |i| base[i] + axis[i] * t + n[i] * half + d[i] * k * half } }
+    # les 4 faces latérales : normale n, et d la direction "en travers" de la face
+    [[side, up], [neg.(side), up], [up, side], [neg.(up), side]].each do |n, d|
+      quad(at.(length, n, d, -1), at.(length, n, d, 1), at.(0, n, d, 1), at.(0, n, d, -1), uv, n, color)
+    end
+    # bout du poteau (du côté de length)
+    tip = ->(s, u) { (0..2).map { |i| base[i] + axis[i] * length + side[i] * s * half + up[i] * u * half } }
+    quad(tip.(-1, -1), tip.(1, -1), tip.(1, 1), tip.(-1, 1), uv, axis, color)
+  end
+
+  # Couleur Gosu ou [r, g, b(, a)] 0..255 -> [r, g, b, a] 0..1
+  def self.rgba(c, alpha = nil)
+    if c.is_a?(Gosu::Color)
+      [c.red / 255.0, c.green / 255.0, c.blue / 255.0, (alpha || c.alpha) / 255.0]
+    else
+      [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, (alpha || c[3] || 255) / 255.0]
+    end
+  end
+end
