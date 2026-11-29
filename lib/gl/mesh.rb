@@ -50,12 +50,13 @@ class Mesh
 
   # Image debout ("billboard") posée au sol en (x, y), face à la caméra :
   # (rx, ry) = direction "droite de l'écran" au sol. mirror : image retournée.
-  def billboard(x, y, w, h, rx, ry, uv, mirror = false, color = WHITE)
+  # z : hauteur du bas de l'image (petit rebond de la marche).
+  def billboard(x, y, w, h, rx, ry, uv, mirror = false, color = WHITE, z: 0.0)
     u0, v0, u1, v1 = uv
     u0, u1 = u1, u0 if mirror
     hx = rx * w / 2.0
     hy = ry * w / 2.0
-    quad([x - hx, y - hy, h], [x + hx, y + hy, h], [x + hx, y + hy, 0], [x - hx, y - hy, 0],
+    quad([x - hx, y - hy, z + h], [x + hx, y + hy, z + h], [x + hx, y + hy, z], [x - hx, y - hy, z],
          [u0, v0, u1, v1], UP, color)
   end
 

@@ -46,11 +46,12 @@ class WorldMesh
     e.walls.each do |side, walls|
       normal = Mesh::NORMALS[side]
       walls.each do |w|
-        w.floors.each do |floor, img|
+        w.floors.each do |floor, img, kind|
           h0 = floor * FLOOR
           h1 = h0 + FLOOR
           @opaque.quad([w.ax, w.ay, h1], [w.bx, w.by, h1], [w.bx, w.by, h0], [w.ax, w.ay, h0],
                        @atlas.add(img), normal, gray(ambient(h1)), gray(ambient(h0)))
+          add_reliefs(w, normal, h1, e.building.style, kind)
         end
         add_awning(w, normal) if w.awning
       end
@@ -71,8 +72,43 @@ class WorldMesh
     end
   end
 
-  AWNING_TOP = 21.0   # hauteur du store contre le mur
-  AWNING_DROP = 5.0   # il descend de 5 pixels...
+  # Encadrements et appuis des fenêtres / portes : petits volumes qui sortent
+  # du mur, posés sur le dessin de la façade.
+  def add_reliefs(w, normal, h1, style, kind)
+    @reliefs ||= {}
+    list = @reliefs[[style, kind]] ||= Textures.facade_reliefs(style, kind)
+    return if list.empty?
+
+    t = Config::TILE.to_f
+    ux = (w.bx - w.ax) / t # le long du mur, de gauche à droite vu de dehors
+    uy = (w.by - w.ay) / t
+    nx, ny, = normal
+    list.each do |x0, x1, y0, y1, depth, col|
+      slab(w.ax + ux * x0, w.ay + uy * x0, ux, uy, x1 + 1 - x0, nx, ny, depth,
+           h1 - (y1 + 1), h1 - y0, Mesh.rgba(col))
+    end
+  end
+
+  # Pavé collé au mur : départ (x, y) sur le mur, longueur "len" le long de
+  # (ux, uy), avancée "depth" selon la normale, de z0 à z1. Faces : devant,
+  # dessus, dessous, deux côtés (pas l'arrière, contre le mur).
+  def slab(x, y, ux, uy, len, nx, ny, depth, z0, z1, color)
+    a = [x, y]
+    b = [x + ux * len, y + uy * len]
+    fa = [a[0] + nx * depth, a[1] + ny * depth]
+    fb = [b[0] + nx * depth, b[1] + ny * depth]
+    uv = @white
+    up = Mesh::UP
+    q = ->(p0, p1, p2, p3, n) { @opaque.quad(p0, p1, p2, p3, uv, n, color) }
+    q.([*fa, z1], [*fb, z1], [*fb, z0], [*fa, z0], [nx, ny, 0.0])                 # devant
+    q.([*a, z1], [*b, z1], [*fb, z1], [*fa, z1], up)                              # dessus
+    q.([*fa, z0], [*fb, z0], [*b, z0], [*a, z0], [0.0, 0.0, -1.0])                # dessous
+    q.([*a, z1], [*fa, z1], [*fa, z0], [*a, z0], [-ux, -uy, 0.0])                 # côté gauche
+    q.([*fb, z1], [*b, z1], [*b, z0], [*fb, z0], [ux, uy, 0.0])                   # côté droit
+  end
+
+  AWNING_TOP = 22.0   # hauteur du store contre le mur
+  AWNING_DROP = 3.5   # il descend de 3,5 pixels... (bas du bord à 15,5 : au-dessus des têtes)
   AWNING_OUT = 7.0    # ... en avançant de 7 pixels
   EDGE_H = 3.0        # hauteur de la bande du bord
 

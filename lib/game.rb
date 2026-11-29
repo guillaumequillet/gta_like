@@ -223,11 +223,26 @@ class Game < Gosu::Window
     @player.update(dt, rx * dx - fx * dy, ry * dx - fy * dy, running, self)
   end
 
+  DODGE_STEPS = (1..6).flat_map { |i| [i * 15.0, -i * 15.0] }.freeze # jusqu'à 90° de chaque côté
+
+  # Décalage (degrés) à donner à la caméra pour avoir au moins "need" pixels
+  # libres derrière elle : 0 si c'est déjà le cas, sinon le plus petit
+  # décalage qui marche (en restant du même côté que le décalage actuel).
+  def wall_dodge(px, py, heading, need)
+    room = lambda do |h|
+      a = h * Math::PI / 180
+      free_distance(px, py, -Math.sin(a), Math.cos(a), need + 6)
+    end
+    return 0.0 if room.(heading) >= need
+
+    DODGE_STEPS.sort_by { |off| (off - @dodge).abs }.find { |off| room.(heading + off) >= need } || @dodge
+  end
+
   # Distance libre (sans bâtiment) depuis (x, y) dans la direction (dx, dy).
   def free_distance(x, y, dx, dy, max)
     d = 0.0
     d += 2 while d < max && !@map.building_at?(x + dx * (d + 2), y + dy * (d + 2))
-    [d - 4, 8.0].max # un peu de marge devant le mur
+    [d - 6, 3.0].max # de la marge devant le mur (jamais dedans, même collé au mur)
   end
 
   # Caméra derrière et au-dessus, tournée doucement dans le sens de la
@@ -242,10 +257,6 @@ class Game < Gosu::Window
       @follow = (@follow + diff * (1 - Math.exp(-set[:follow] * dt))) % 360
     end
     update_orbit(dt)
-    @camera.heading = (@follow + @orbit) % 360
-    a = @camera.heading * Math::PI / 180
-    fx = Math.sin(a)
-    fy = -Math.cos(a)
     speed = @driving ? Math.hypot(@driving.vx, @driving.vy) : 0.0
     px = @player.x
     py = @player.y
@@ -260,6 +271,15 @@ class Game < Gosu::Window
     @pitch = @pitch.clamp(ELEVATION.min - base, [@elev_max - base, ELEVATION.min - base].max) # pas de zone morte aux butées
     elev = (base + @pitch) * Math::PI / 180
     dist = Math.hypot(set[:up], set[:back]) + speed * 0.08
+    # Mur juste derrière : la caméra pivote vers le côté libre le plus
+    # proche (comme dans GTA) plutôt que de se coller au joueur.
+    desired = (@follow + @orbit) % 360
+    @dodge ||= 0.0
+    @dodge += (wall_dodge(px, py, desired, dist * Math.cos(elev) * 0.6) - @dodge) * (1 - Math.exp(-6.0 * dt))
+    @camera.heading = (desired + @dodge) % 360
+    a = @camera.heading * Math::PI / 180
+    fx = Math.sin(a)
+    fy = -Math.cos(a)
     # Distance au sol voulue, jamais derrière un mur (sinon on regarderait
     # l'intérieur d'un immeuble).
     want_back = free_distance(px, py, -fx, -fy, dist * Math.cos(elev))
@@ -269,9 +289,14 @@ class Game < Gosu::Window
     rate = want_back < @chase_back ? 18.0 : 2.5
     @chase_back += (want_back - @chase_back) * (1 - Math.exp(-rate * dt))
     back = @chase_back
-    @camera.eye = [px - fx * back, py - fy * back, 4.0 + dist * Math.sin(elev)]
+    # Un mur la rapproche : elle descend avec (même angle), mais garde un
+    # minimum de hauteur pour voir le joueur par-dessus.
+    height = [[back, 14.0].max * Math.tan(elev), dist * Math.sin(elev)].min
+    @camera.eye = [px - fx * back, py - fy * back, 4.0 + height]
     # vue plongeante : on regarde le joueur plutôt que loin devant
     ahead = set[:ahead] * (Math.cos(elev) / Math.cos(base * Math::PI / 180)).clamp(0.0, 1.0)
+    # rapprochée par un mur : elle vise plus près (le joueur reste à l'écran)
+    ahead *= (back / (dist * Math.cos(elev))).clamp(0.0, 1.0)
     @camera.target = [px + fx * ahead, py + fy * ahead, 4.0]
     @camera.x = px
     @camera.y = py

@@ -10,7 +10,7 @@ class Pedestrian
   WALK_SPEED = (26.0..38.0)
   RUN_SPEED  = 80.0
   TURN_SPEED = 540.0
-  STEP_LEN   = 6.0
+  STEP_LEN   = 8.0
   CYCLE      = [0, 1, 0, -1].freeze
   RADIUS     = 4.0
 
@@ -44,6 +44,9 @@ class Pedestrian
 
   # Position dans le cycle de marche : -1, 0 ou 1.
   def stride = @moving ? CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size] : 0
+
+  # Petit rebond de la marche (voir Player#bob).
+  def bob = @moving && stride.zero? ? 1.0 : 0.0
 
   # Corps au sol : [image, opacité 0..1] (il s'efface à la fin).
   def sprite

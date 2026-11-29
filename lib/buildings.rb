@@ -22,7 +22,7 @@ class Buildings
     copper:   [[true, false], [true, false, false]]
   }.freeze
 
-  # floors : [[n° d'étage, image], ...] ; awning : couleur du store (vitrine) ou nil
+  # floors : [[n° d'étage, image, type], ...] ; awning : couleur du store (vitrine) ou nil
   Wall = Struct.new(:ax, :ay, :bx, :by, :floors, :awning)
   Entry = Struct.new(:building, :x0, :y0, :x1, :y1, :height, :roof, :walls, :props)
 
@@ -89,7 +89,7 @@ class Buildings
       kind = has_window ? :window : plain
       kind = ground_floor_kind || kind if f.zero?
       shop = true if kind == :shop
-      [f, facade(name, kind)]
+      [f, facade(name, kind), kind]
     end
     Wall.new(ax, ay, bx, by, floors, shop ? awning : nil)
   end

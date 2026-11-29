@@ -5,7 +5,7 @@ class Player
   WALK_SPEED = 55.0  # pixels monde / seconde
   RUN_SPEED  = 105.0 # avec Maj
   TURN_SPEED = 720.0 # degrés / seconde
-  STEP_LEN   = 7.0   # distance parcourue par image d'animation
+  STEP_LEN   = 9.0   # distance parcourue par image d'animation
 
   # Cycle de marche : jambes au milieu, gauche devant, milieu, droite devant.
   CYCLE = [0, 1, 0, -1].freeze
@@ -27,6 +27,10 @@ class Player
   def images = @sheet.values
 
   def stride = @speed.zero? ? 0 : CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size]
+
+  # Petit rebond de la marche : le corps monte d'un pixel quand les jambes
+  # se croisent.
+  def bob = !@speed.zero? && stride.zero? ? 1.0 : 0.0
 
   # Téléporte le joueur (sortie de voiture...).
   def place(x, y, angle = @angle)

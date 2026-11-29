@@ -435,7 +435,7 @@ class GLWorld
   SKY = Textures::SKY_HORIZON.map { |v| v / 255.0 }.freeze
   SKY_RADIUS = 700.0 # rayon du cylindre du ciel (avant la distance d'affichage)
   FOG_START = 0.8   # le brouillard commence à 80 % de la distance d'affichage
-  NEAR_CUT = 12.0   # on ne dessine pas ce qui est à moins de 12 px de l'œil
+  NEAR_CUT = 6.0    # on ne dessine pas ce qui est à moins de 6 px de l'œil (voiture qui frôle la caméra)
 
   MAX_LAMPS = 24
   MAX_SPOTS = 12
@@ -759,7 +759,12 @@ class GLWorld
     glEnable(GL_DEPTH_TEST)
     glDepthFunc(GL_LEQUAL)
     use_world(matrix, 0)
+    # bâtiments et mobilier fixe : jamais découpés près de la caméra (sinon
+    # on verrait à travers un mur tout proche)
+    near_loc = @fog_uni[@world_prog][3]
+    glUniform1f(near_loc, 0.0)
     draw_static(:opaque)
+    glUniform1f(near_loc, @near_now)
     draw_dynamic(dyn_opaque)
     draw_car_bodies(shown_cars, matrix)
 
@@ -919,7 +924,7 @@ class GLWorld
       view = ((rel + 22.5) / 45).floor % 8
       mirror = view > 4
       img = p.sheet[[mirror ? 8 - view : view, p.stride]]
-      opaque.billboard(p.x, p.y, img.width, img.height, rx, ry, @atlas.add(img), mirror)
+      opaque.billboard(p.x, p.y, img.width, img.height, rx, ry, @atlas.add(img), mirror, z: p.bob)
     end
   end
 

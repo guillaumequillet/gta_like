@@ -461,6 +461,41 @@ module Textures
     Gosu::Image.new(c, retro: true, tileable: true)
   end
 
+  # Reliefs d'un étage de façade (en pixels de la texture 16 x FLOOR) :
+  # [x0, x1, y0, y1, avancée (px), couleur]. Encadrements des fenêtres et des
+  # portes, appuis de fenêtre plus saillants. Le mur-rideau (:slate) reste plat.
+  def facade_reliefs(style, kind)
+    base = FACADE_COLORS.fetch(style)
+    frame = shade(base, -45)
+    sill = style == :beige ? [230, 222, 205, 255] : shade(base, 18)
+    lintel = style == :brick ? [196, 170, 140, 255] : frame
+    case kind
+    when :window
+      return [] if style == :slate
+
+      xs, (y0, y1) = WINDOW_LAYOUTS.fetch(style)
+      xs.flat_map { |x0, x1| window_reliefs(x0, x1, y0, y1, frame, lintel, sill) }
+    when :shop
+      window_reliefs(1, 14, 7, 21, frame, frame, nil)
+    when :door
+      [[3, 12, 4, 4, 1.2, shade(base, 18)], # linteau
+       [3, 3, 5, 23, 0.8, frame], [12, 12, 5, 23, 0.8, frame]] # montants
+    else
+      []
+    end
+  end
+
+  def window_reliefs(x0, x1, y0, y1, frame, lintel, sill)
+    list = [[x0, x1, y0, y0, 0.8, lintel],                       # haut
+            [x0, x0, y0 + 1, y1 - 1, 0.6, frame], [x1, x1, y0 + 1, y1 - 1, 0.6, frame]] # côtés
+    list << if sill
+              [x0 - 1, x1 + 1, y1, y1, 1.6, sill]                 # appui, plus saillant
+            else
+              [x0, x1, y1, y1, 0.8, frame]
+            end
+    list
+  end
+
   # Une fenêtre : cadre sombre, vitre sombre / reflet / allumée, croisillons
   # sur les grandes fenêtres.
   def window(c, rng, x0, x1, y0, y1, frame, lit_chance: 0.12)
@@ -740,19 +775,12 @@ module Textures
     Gosu::Image.new(c, retro: true)
   end
 
-  # Dessus d'un feu, avec la couleur allumée qui "déborde" côté face
-  # (visible même de haut).
-  def light_top(face_side, state)
+  # Dessus d'un feu : couvercle sombre, sans lumière (face_side et state
+  # gardés pour l'appel, l'image est la même partout).
+  def light_top(face_side, _state)
     w, h = %i[north south].include?(face_side) ? [5, 4] : [4, 5]
     c = Canvas.new(w, h)
     h.times { |y| w.times { |x| c.set(x, y, [46, 48, 50, 255]) } }
-    glow = [*LIGHT_COLORS[state][0], 255]
-    case face_side
-    when :south then (1...w - 1).each { |x| c.set(x, h - 1, glow) }
-    when :north then (1...w - 1).each { |x| c.set(x, 0, glow) }
-    when :east  then (1...h - 1).each { |y| c.set(w - 1, y, glow) }
-    when :west  then (1...h - 1).each { |y| c.set(0, y, glow) }
-    end
     Gosu::Image.new(c, retro: true)
   end
 
