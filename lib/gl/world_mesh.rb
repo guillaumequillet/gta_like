@@ -9,13 +9,13 @@ require_relative "atlas"
 # Pour les poteaux (arrachables), on retient quels sommets leur appartiennent.
 class WorldMesh
   FLOOR = Textures::FLOOR
-  SHADOW = [0.0, 0.0, 0.0, 80 / 255.0].freeze
-  ROOF_SHADOW = [0.0, 0.0, 0.0, 70 / 255.0].freeze
-  TRUNK = Mesh.rgba([92, 66, 42]).freeze
+  BASE_SHADOW = [0.0, 0.0, 0.0, 60 / 255.0].freeze
+  BASE_WIDTH = 4 # largeur de l'ombre au pied des immeubles
   POLE  = Mesh.rgba([78, 80, 86]).freeze
   POLE_DARK = Mesh.rgba([50, 52, 56]).freeze
-  BENCH_BACK = Mesh.rgba([92, 62, 38]).freeze
-  BENCH_SEAT = Mesh.rgba([120, 84, 52]).freeze
+  PLATE_GAP = 0.06 # demi-écart entre les deux faces d'une plaque (le moins possible)
+  BACK_POLE = PLATE_GAP + 0.85 # poteau des panneaux collé derrière la plaque
+  TRUNK = Mesh.rgba([92, 66, 42]).freeze
 
   # ranges : objet -> { opaque: [premier sommet, nombre], ground: [...] }
   attr_reader :opaque, :ground_alpha, :roof_alpha, :ranges
@@ -27,6 +27,7 @@ class WorldMesh
     @roof_alpha = Mesh.new
     @ranges = {}.compare_by_identity
     @white = atlas.white
+    @round = @atlas.add(scenery.art[:round_shadow])
     buildings.entries.each { |e| add_building(e) }
     city.buildings.each { |b| add_building_shadow(b) }
     scenery.items.each { |it| add_scenery(it, scenery) }
@@ -51,6 +52,7 @@ class WorldMesh
           @opaque.quad([w.ax, w.ay, h1], [w.bx, w.by, h1], [w.bx, w.by, h0], [w.ax, w.ay, h0],
                        @atlas.add(img), normal, gray(ambient(h1)), gray(ambient(h0)))
         end
+        add_awning(w, normal) if w.awning
       end
     end
 
@@ -64,21 +66,59 @@ class WorldMesh
       color = Mesh.rgba(p.colors[:north][0])
       sides = Mesh::NORMALS.keys.to_h { |s| [s, [@white, color]] }
       @opaque.box(p.x0, p.y0, p.x1, p.y1, base, base + p.h, sides, [@atlas.add(p.top), Mesh::WHITE])
-      s = p.h * 0.6 # ombre sur le toit, vers le bas-droite
-      @roof_alpha.flat(p.x0 + s, p.y0 + s, p.x1 + s, p.y1 + s, base + 0.05, @white, ROOF_SHADOW)
+      # ombre ronde sur le toit, juste sous l'équipement (qui la dépasse un peu)
+      @roof_alpha.flat(p.x0 - 3, p.y0 - 3, p.x1 + 3, p.y1 + 3, base + 0.05, @round)
     end
   end
 
-  # Ombre portée au sol, vers le bas-droite, plus longue si l'immeuble est haut.
+  AWNING_TOP = 21.0   # hauteur du store contre le mur
+  AWNING_DROP = 5.0   # il descend de 5 pixels...
+  AWNING_OUT = 7.0    # ... en avançant de 7 pixels
+  EDGE_H = 3.0        # hauteur de la bande du bord
+
+  # Store au-dessus d'une vitrine : toile inclinée qui sort du mur, puis
+  # une bande droite qui pend au bord.
+  def add_awning(w, normal)
+    @awning_img ||= {}
+    toile, edge = @awning_img[w.awning] ||= [Textures.awning(w.awning), Textures.awning_edge(w.awning)]
+    nx, ny, = normal
+    top = AWNING_TOP
+    low = top - AWNING_DROP
+    ox = nx * AWNING_OUT
+    oy = ny * AWNING_OUT
+    slope = [nx * 0.58, ny * 0.58, 0.81] # normale de la toile (vers le haut et l'extérieur)
+    @opaque.quad([w.ax, w.ay, top], [w.bx, w.by, top], [w.bx + ox, w.by + oy, low], [w.ax + ox, w.ay + oy, low],
+                 @atlas.add(toile), slope)
+    @opaque.quad([w.ax + ox, w.ay + oy, low], [w.bx + ox, w.by + oy, low],
+                 [w.bx + ox, w.by + oy, low - EDGE_H], [w.ax + ox, w.ay + oy, low - EDGE_H],
+                 @atlas.add(edge), normal)
+    # ombre du store sur le trottoir, devant la vitrine
+    sx = nx * (AWNING_OUT + 3)
+    sy = ny * (AWNING_OUT + 3)
+    @ground_alpha.quad([w.ax, w.ay, 0], [w.bx, w.by, 0], [w.bx + sx, w.by + sy, 0], [w.ax + sx, w.ay + sy, 0],
+                       @white, Mesh::UP, AWNING_SHADOW)
+  end
+
+  AWNING_SHADOW = [0.0, 0.0, 0.0, 40 / 255.0].freeze
+
+  # Ombre douce au pied des murs, tout autour de l'immeuble (bandes sans
+  # recouvrement : nord et sud sur toute la largeur, est et ouest entre les deux).
   def add_building_shadow(b)
     t = Config::TILE
-    bx = b.tx * t
-    by = b.ty * t
-    bw = b.tw * t
-    bh = b.th * t
-    len = b.floors * Tilemap::SHADOW_PER_FLOOR
-    @ground_alpha.flat(bx + bw, by + len, bx + bw + len, by + len + bh, 0, @white, SHADOW)
-    @ground_alpha.flat(bx + len, by + bh, bx + len + bw, by + bh + len, 0, @white, SHADOW)
+    x0 = b.tx * t
+    y0 = b.ty * t
+    x1 = x0 + b.tw * t
+    y1 = y0 + b.th * t
+    w = BASE_WIDTH
+    [[x0 - w, y0 - w, x1 + w, y0], [x0 - w, y1, x1 + w, y1 + w],
+     [x0 - w, y0, x0, y1], [x1, y0, x1 + w, y1]].each do |ax, ay, bx, by|
+      @ground_alpha.flat(ax, ay, bx, by, 0, @white, BASE_SHADOW)
+    end
+  end
+
+  # Ombre ronde au sol, centrée sous l'objet (w x h).
+  def round_shadow(x, y, w, h)
+    @ground_alpha.flat(x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0, 0, @round)
   end
 
   # -------------------------------------------------------------- mobilier
@@ -92,25 +132,17 @@ class WorldMesh
     when Scenery::Bench then add_bench(it, sc)
     when Scenery::Booth then add_booth(it, sc)
     when Scenery::Light then add_light_pole(it)
+    when Scenery::Sign  then add_sign(it, sc)
     end
     @ranges[it] = { opaque: [o0, @opaque.count - o0], ground: [g0, @ground_alpha.count - g0] }
   end
 
-  # Arbre "low poly" : un tronc carré + deux cubes de feuillage empilés.
-  def add_tree(t, sc)
+  # Arbre : son ombre seulement (l'arbre est une image face à la caméra,
+  # dessinée à chaque image par gl_world).
+  def add_tree(t, _sc)
     s = t.scale
-    sh = sc.art[:tree_shadow]
-    @ground_alpha.flat_rot(t.x + 7 * s, t.y + 7 * s, 0, sh.width * s, sh.height * s, 0, @atlas.add(sh))
-    trunk_top = Scenery::TRUNK_H * s
-    bark = [@atlas.add(sc.art[:bark]), Mesh::WHITE]
-    cube(t.x, t.y, 1.5 * s, 1.5 * s, 0, trunk_top + 1, bark, bark)
-    low = [@atlas.add(t.low), Mesh::WHITE]
-    high = [@atlas.add(t.high), LEAF_TOP]
-    cube(t.x, t.y, 9 * s, 9 * s, trunk_top, trunk_top + 9 * s, low, low)
-    cube(t.x - 2 * s, t.y - 2 * s, 6 * s, 6 * s, trunk_top + 9 * s, trunk_top + 15 * s, high, high)
+    round_shadow(t.x, t.y, 20 * s, 20 * s)
   end
-
-  LEAF_TOP = [0.92, 1.0, 0.88, 1.0].freeze
 
   # Boîte centrée en (x, y), demi-tailles (hx, hy), même apparence sur les 4 côtés.
   def cube(x, y, hx, hy, z0, z1, side, top)
@@ -125,8 +157,7 @@ class WorldMesh
   def add_lamp(l, _sc)
     x = l.x
     y = l.y
-    @ground_alpha.quad([x - 1, y, 0], [x + 1, y, 0], [x + 13, y + 11, 0], [x + 11, y + 13, 0],
-                       @white, Mesh::UP, Mesh.rgba([0, 0, 0, 60]))
+    round_shadow(x, y, 7, 7)
     h = Scenery::POLE_H
     pole = [@white, POLE]
     cube(x, y, 1.0, 1.0, 0, h, pole, pole)
@@ -143,29 +174,35 @@ class WorldMesh
     @opaque.box(hx - ax, hy - ay, hx + ax, hy + ay, h - 2.5, h + 0.5, sides, [@white, HEAD])
   end
 
+  BENCH_SIDE = Mesh.rgba([128, 86, 50]).freeze
+  BENCH_LEG = Mesh.rgba([50, 52, 58]).freeze
+  FACE_OF = { [0, -1] => :north, [0, 1] => :south, [-1, 0] => :west, [1, 0] => :east }.freeze
+
+  # Banc "carré" : une assise, un dossier et deux pieds, en pavés simples ;
+  # les planches sont dessinées sur le dessus de l'assise et le devant du
+  # dossier. "along" : dans la longueur, "depth" : vers l'avant.
   def add_bench(b, sc)
-    along_x = b.dx.zero?
-    ax = along_x ? 1 : 0
-    ay = 1 - ax
-    sh = sc.art[:small_shadow]
-    @ground_alpha.flat_rot(b.x + 3, b.y + 3, 0, sh.width * 1.1, sh.height * 0.7, along_x ? 0 : 90, @atlas.add(sh))
-    # dossier (côté façade) puis assise
-    bx = b.x - b.dx * 3.5
-    by = b.y - b.dy * 3.5
-    hx = ax * 7 + b.dx.abs * 1
-    hy = ay * 7 + b.dy.abs * 1
-    back = Mesh::NORMALS.keys.to_h { |s| [s, [@white, BENCH_BACK]] }
-    @opaque.box(bx - hx, by - hy, bx + hx, by + hy, 0, 9, back, [@white, BENCH_BACK])
-    sx = ax * 7 + b.dx.abs * 2.5
-    sy = ay * 7 + b.dy.abs * 2.5
-    seat = Mesh::NORMALS.keys.to_h { |s| [s, [@white, BENCH_SEAT]] }
-    @opaque.box(b.x - sx, b.y - sy, b.x + sx, b.y + sy, 0, 4, seat,
-                [@atlas.add(sc.art[:bench_seat][along_x]), Mesh::WHITE])
+    ax, ay = b.dx.zero? ? [1, 0] : [0, 1]
+    round_shadow(b.x, b.y, ax.zero? ? 12 : 20, ax.zero? ? 20 : 12)
+    parts = sc.art[:bench]
+    plain = Mesh::NORMALS.keys.to_h { |k| [k, [@white, BENCH_SIDE]] }
+    block = lambda do |a0, a1, d0, d1, z0, z1, sides, top|
+      xs = [a0, a1].product([d0, d1]).map { |a, d| b.x + ax * a + b.dx * d }
+      ys = [a0, a1].product([d0, d1]).map { |a, d| b.y + ay * a + b.dy * d }
+      @opaque.box(xs.min, ys.min, xs.max, ys.max, z0, z1, sides, top)
+    end
+    # pieds
+    legs = Mesh::NORMALS.keys.to_h { |k| [k, [@white, BENCH_LEG]] }
+    [-6.5, 5.5].each { |a| block.(a, a + 1, -3, 2, 0, 4, legs, [@white, BENCH_LEG]) }
+    # assise : planches dessus
+    block.(-8, 8, -2.5, 2.5, 4, 6, plain, [@atlas.add(parts[:seat]), Mesh::WHITE])
+    # dossier : planches devant
+    back = plain.merge(FACE_OF[[b.dx, b.dy]] => [@atlas.add(parts[:back]), Mesh::WHITE])
+    block.(-8, 8, -3.5, -2, 6, 12, back, [@white, BENCH_SIDE])
   end
 
   def add_booth(b, sc)
-    sh = sc.art[:small_shadow]
-    @ground_alpha.flat_rot(b.x + 6, b.y + 6, 0, sh.width * 1.2, sh.height * 1.2, 0, @atlas.add(sh))
+    round_shadow(b.x, b.y, 16, 16)
     side = [@atlas.add(sc.art[:booth_side]), Mesh::WHITE]
     sides = Mesh::NORMALS.keys.to_h { |s| [s, side] }
     @opaque.box(b.x - 5, b.y - 5, b.x + 5, b.y + 5, 0, 22, sides, [@atlas.add(sc.art[:booth_top]), Mesh::WHITE])
@@ -174,7 +211,30 @@ class WorldMesh
   # Le poteau du feu est fixe (poteau carré) ; la tête (qui change de
   # couleur) est dessinée à part, à chaque image.
   def add_light_pole(l)
+    round_shadow(l.x, l.y, 7, 7)
     pole = [@white, POLE]
     cube(l.x, l.y, 1.0, 1.0, 0, Scenery::LIGHT_POLE_H, pole, pole)
+  end
+
+  # Panneau : poteau carré + plaque à deux faces (dessin devant, dos gris
+  # derrière), tournée vers (fx, fy).
+  def add_sign(s, sc)
+    round_shadow(s.x, s.y, 7, 7)
+    plates = sc.art[:sign_plates][s.kind]
+    w = plates[:front].width
+    z0 = Scenery::SIGN_POLE
+    pole = [@white, POLE]
+    # poteau derrière la plaque (il ne doit pas traverser la face avant)
+    cube(s.x - s.fx * BACK_POLE, s.y - s.fy * BACK_POLE, 0.8, 0.8, 0, z0 + w / 2.0, pole, pole)
+    rx = s.fy.to_f # droite de la plaque, vue de devant
+    ry = -s.fx.to_f
+    [[:front, PLATE_GAP, 1], [:back, -PLATE_GAP, -1]].each do |side, off, dir|
+      cx = s.x + s.fx * off
+      cy = s.y + s.fy * off
+      hx = rx * dir * w / 2.0
+      hy = ry * dir * w / 2.0
+      @opaque.quad([cx - hx, cy - hy, z0 + w], [cx + hx, cy + hy, z0 + w], [cx + hx, cy + hy, z0], [cx - hx, cy - hy, z0],
+                   @atlas.add(plates[side]), [s.fx * dir.to_f, s.fy * dir.to_f, 0.0])
+    end
   end
 end

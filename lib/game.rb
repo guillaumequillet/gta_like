@@ -34,13 +34,14 @@ class Game < Gosu::Window
 
   # Vue poursuite (façon GTA 3) : distance derrière, hauteur, point visé devant.
   CHASE_CAR  = { back: 58.0, up: 30.0, ahead: 40.0, follow: 3.5 }.freeze
-  CHASE_FOOT = { back: 60.0, up: 32.0, ahead: 26.0, follow: 5.0 }.freeze
+  CHASE_FOOT = { back: 52.0, up: 26.0, ahead: 22.0, follow: 5.0 }.freeze # personnage chibi, plus petit
   # Stick droit : tourner la caméra autour du joueur / de la voiture.
   ORBIT_SPEED  = 160.0 # degrés/s, stick à fond
   ORBIT_RETURN = 0.4   # secondes sans toucher le stick avant le retour derrière
   ORBIT_BACK   = 3.0   # vitesse du retour (plus grand = plus rapide)
   PITCH_SPEED  = 70.0  # degrés/s : le stick droit (haut / bas) incline la caméra
   ELEVATION    = (5.0..80.0) # angle de la caméra au-dessus de l'horizon : du ras du sol à la vue plongeante
+  FOOT_ELEVATION_MAX = 38.0 # à pied, pas trop plongeante : les personnages sont des images plates
 
   CRASH_GAP     = 0.08 # délai minimal entre deux sons de choc (s)
 
@@ -251,7 +252,12 @@ class Game < Gosu::Window
     # La caméra est sur un arc de cercle autour du joueur : distance fixe,
     # angle au-dessus de l'horizon réglable au stick droit (haut / bas).
     base = Math.atan2(set[:up], set[:back]) * 180 / Math::PI
-    @pitch = @pitch.clamp(ELEVATION.min - base, ELEVATION.max - base) # pas de zone morte aux butées
+    # butée haute : à pied, limitée (en descendant de voiture, la caméra s'y
+    # ramène en douceur au lieu de sauter)
+    top = @driving ? ELEVATION.max : FOOT_ELEVATION_MAX
+    @elev_max ||= top
+    @elev_max += (top - @elev_max) * (1 - Math.exp(-4.0 * dt))
+    @pitch = @pitch.clamp(ELEVATION.min - base, [@elev_max - base, ELEVATION.min - base].max) # pas de zone morte aux butées
     elev = (base + @pitch) * Math::PI / 180
     dist = Math.hypot(set[:up], set[:back]) + speed * 0.08
     # Distance au sol voulue, jamais derrière un mur (sinon on regarderait

@@ -124,7 +124,7 @@ module Textures
   # ------------------------------------------------- personnages debout
 
   PERSON_W = 12
-  PERSON_H = 20
+  PERSON_H = 15
 
   # Planche d'un personnage vu de côté :
   # { [angle de vue, foulée] => image } avec
@@ -138,7 +138,8 @@ module Textures
     end
   end
 
-  # Un personnage debout, 12 x 20 pixels (1 pixel = 1 pixel du monde).
+  # Un personnage debout, style chibi : grosse tête (8 x 7), petit corps.
+  # 12 x 15 pixels (1 pixel = 1 pixel du monde), contour compris.
   def person(look, view, stride)
     c = Canvas.new(PERSON_W, PERSON_H)
     hair = look[:hair]
@@ -150,62 +151,57 @@ module Textures
     rect = ->(x0, y0, x1, y1, col) { (x0..x1).each { |x| (y0..y1).each { |y| c.set(x, y, col) } } }
 
     if view == 2 # ---------------------------------------- profil (vers la droite)
-      # jambes : l'une vers l'avant, l'autre vers l'arrière
-      [stride, -stride].each_with_index do |s, i|
-        col = i.zero? ? pants : shade(pants, -18) # jambe du fond plus sombre
-        (13..17).each do |y|
-          x = 5 + (s * 2.0 * (y - 13) / 4).round
-          c.set(x, y, col)
-          c.set(x + 1, y, col)
-        end
-        fx = 5 + s * 2
-        rect.(fx, 18, fx + 2, 18, shoes)
+      # jambes courtes : l'une vers l'avant, l'autre vers l'arrière
+      [-stride, stride].each_with_index do |s, i|
+        col = i.zero? ? shade(pants, -18) : pants # jambe du fond plus sombre
+        rect.(5 + s, 11, 6 + s, 12, col)
+        rect.(5 + s, 13, 7 + s, 13, i.zero? ? shade(shoes, -10) : shoes)
       end
-      rect.(4, 7, 7, 12, shirt)                    # torse
-      rect.(5, 6, 6, 6, skin)                      # cou
-      rect.(4, 0, 8, 1, hair)                      # tête
-      rect.(4, 2, 5, 5, hair)
-      rect.(6, 2, 8, 5, skin)
-      c.set(7, 3, eye)
-      c.set(9, 4, skin)                            # nez
-      # bras (côté visible), qui se balance à l'opposé de la jambe avant
+      rect.(4, 8, 7, 10, shirt)                    # torse
+      # bras (côté visible), balancé à l'opposé de la jambe avant
       ax = 6 - stride
-      rect.(5, 7, 6, 8, shade(shirt, -12))
-      rect.(ax, 9, ax, 10, shade(shirt, -12))
-      c.set(ax, 11, skin)
+      rect.(ax, 8, ax, 9, shade(shirt, -14))
+      c.set(ax, 10, skin)
+      # tête : cheveux derrière et dessus, visage tourné à droite
+      rect.(3, 1, 9, 7, skin)
+      rect.(3, 1, 9, 2, hair)
+      rect.(3, 3, 5, 6, hair)
+      c.set(9, 3, hair)                            # mèche sur le front
+      rect.(8, 4, 8, 5, eye)                       # grand œil
+      c.set(3, 7, [0, 0, 0, 0])                    # nuque arrondie
     else
       front = view <= 1 # on voit le visage
-      # jambes : la jambe "avant" descend d'un pixel de plus
+      # jambes courtes : la jambe "avant" descend d'un pixel de plus
       [[4, stride], [6, -stride]].each do |x, s|
-        bottom = 17 + s
-        rect.(x, 13, x + 1, bottom, pants)
+        bottom = 12 + s
+        rect.(x, 11, x + 1, bottom, pants)
         rect.(x, bottom + 1, x + 1, bottom + 1, shoes)
       end
-      rect.(3, 7, 8, 12, shirt)                    # torse
-      rect.(3, 12, 8, 12, shade(pants, -10))       # ceinture
-      rect.(5, 6, 6, 6, skin)                      # cou
+      rect.(3, 8, 8, 10, shirt)                    # torse
+      rect.(3, 10, 8, 10, shade(pants, -10))       # ceinture
       # bras : balancement opposé aux jambes
       [[2, -stride], [9, stride]].each do |x, s|
-        rect.(x, 7, x, 9 + s, shade(shirt, -10))
-        rect.(x, 10 + s, x, 11 + s, skin)
+        rect.(x, 8, x, 9 + [s, 0].min, shade(shirt, -10))
+        c.set(x, 10 + [s, 0].min, skin)            # main
       end
-      # tête
-      rect.(3, 0, 8, 1, hair)
+      # grosse tête
+      rect.(2, 1, 9, 7, hair)
+      [[2, 1], [9, 1], [2, 7], [9, 7]].each { |x, y| c.set(x, y, [0, 0, 0, 0]) } # coins arrondis
       if front
-        rect.(3, 2, 8, 5, skin)
-        rect.(3, 2, 3, 4, hair)
-        rect.(8, 2, 8, 4, hair) if view.zero?
         if view.zero?
-          c.set(4, 3, eye)
-          c.set(7, 3, eye)
+          rect.(3, 3, 8, 7, skin)
+          rect.(4, 3, 7, 3, hair)                  # frange
+          rect.(4, 4, 4, 5, eye)                   # grands yeux
+          rect.(7, 4, 7, 5, eye)
         else # trois-quarts avant : visage décalé vers la droite
-          rect.(3, 2, 4, 5, hair)
-          c.set(6, 3, eye)
-          c.set(8, 3, eye)
+          rect.(5, 3, 9, 7, skin)
+          rect.(6, 3, 8, 3, hair)
+          rect.(6, 4, 6, 5, eye)
+          rect.(8, 4, 8, 5, eye)
+          c.set(9, 7, [0, 0, 0, 0])
         end
-      else
-        rect.(3, 2, 8, 5, hair)                    # de dos : cheveux
-        rect.(8, 3, 8, 4, skin) if view == 3       # trois-quarts arrière : oreille
+      elsif view == 3
+        rect.(9, 4, 9, 5, skin)                    # trois-quarts arrière : oreille
       end
     end
     outline(c, [20, 16, 16, 255])
@@ -215,7 +211,7 @@ module Textures
   # Ombre douce sous les personnages.
   def shadow
     c = Canvas.new(Config::TILE, Config::TILE)
-    fill_ellipse(c, 7.5, 7.5, 6.0, 4.0, [0, 0, 0, 70])
+    fill_ellipse(c, 7.5, 7.5, 7.0, 7.0, [0, 0, 0, 70]) # ronde
     c.to_image
   end
 
@@ -363,7 +359,7 @@ module Textures
 
   # ------------------------------------------------------------ Façades
 
-  FLOOR = 12 # hauteur d'un étage, en pixels monde
+  FLOOR = 24 # hauteur d'un étage, en pixels monde (personnage : 15, porte : 18)
 
   FACADE_COLORS = {
     concrete: [168, 166, 158, 255],
@@ -374,14 +370,15 @@ module Textures
     copper:   [176, 166, 146, 255]
   }.freeze
 
-  # Fenêtres de chaque style : plages horizontales [x0, x1] et verticale [y0, y1].
+  # Fenêtres de chaque style : plages horizontales [x0, x1] et verticale [y0, y1]
+  # (y = 0 en haut de l'étage, FLOOR - 1 au sol).
   WINDOW_LAYOUTS = {
-    concrete: [[[1, 14]], [4, 8]],          # bandeau vitré
-    tar:      [[[5, 10]], [4, 8]],          # petites fenêtres d'entrepôt
-    brick:    [[[2, 6], [9, 13]], [3, 9]],  # deux fenêtres hautes
-    beige:    [[[4, 11]], [3, 8]],          # une fenêtre avec rebord
-    slate:    [[[0, 15]], [1, 11]],         # mur-rideau de bureaux
-    copper:   [[[2, 6], [9, 13]], [4, 8]]
+    concrete: [[[1, 14]], [7, 16]],          # bandeau vitré
+    tar:      [[[3, 12]], [5, 11]],          # fenêtres hautes d'entrepôt
+    brick:    [[[2, 6], [9, 13]], [5, 18]],  # deux fenêtres hautes et étroites
+    beige:    [[[3, 12]], [6, 17]],          # une fenêtre avec rebord
+    slate:    [[[0, 15]], [2, 21]],          # mur-rideau de bureaux
+    copper:   [[[2, 6], [9, 13]], [7, 17]]
   }.freeze
 
   # Un étage de façade (16 x FLOOR), vu de face.
@@ -390,10 +387,11 @@ module Textures
     rng = Random.new(seed)
     base = FACADE_COLORS.fetch(style)
     c = Canvas.new(T, FLOOR)
+    rect = ->(x0, y0, x1, y1, col) { (x0..x1).each { |x| (y0..y1).each { |y| c.set(x, y, col) } } }
     FLOOR.times do |y|
       T.times { |x| c.set(x, y, rng.rand < 0.7 ? base : shade(base, [-6, 5, -10].sample(random: rng))) }
     end
-    T.times { |x| c.set(x, 0, shade(base, -28)) } # dalle entre deux étages
+    T.times { |x| c.set(x, 0, shade(base, -28)); c.set(x, 1, shade(base, -12)) } # dalle entre deux étages
 
     frame = shade(base, -45)
     case kind
@@ -401,28 +399,37 @@ module Textures
       nil
     when :pipe # mur plein avec gouttière
       FLOOR.times { |y| c.set(12, y, [96, 98, 100, 255]); c.set(13, y, [70, 72, 74, 255]) }
-      c.set(11, 6, [70, 72, 74, 255]) # collier de fixation
+      [6, 18].each { |y| c.set(11, y, [70, 72, 74, 255]) } # colliers de fixation
     when :pilaster # mur plein avec pilastre en relief
       FLOOR.times do |y|
-        c.set(6, y, shade(base, 22))
-        (7..8).each { |x| c.set(x, y, shade(base, 10)) }
+        # (relief discret : trop clair, le beige passerait pour une lumière la nuit)
+        c.set(6, y, shade(base, 12))
+        (7..8).each { |x| c.set(x, y, shade(base, 5)) }
         c.set(9, y, shade(base, -22))
       end
-    when :shop
-      awning = [[190, 50, 50, 255], [40, 110, 160, 255], [60, 140, 70, 255], [200, 150, 40, 255]]
-                 .sample(random: rng)
-      T.times { |x| c.set(x, 1, x.even? ? awning : [235, 235, 230, 255]); c.set(x, 2, shade(awning, -40)) }
-      window(c, rng, 1, 14, 4, 10, frame, lit_chance: 0.6)
+    when :shop # (le store est en volume : voir Textures.awning)
+      T.times { |x| c.set(x, 3, shade(base, -30)) } # fixation du store
+      window(c, rng, 1, 14, 7, 21, frame, lit_chance: 0.6)
+      rect.(0, 22, 15, 23, shade(base, -18)) # soubassement
     when :door
-      window(c, rng, 1, 5, 4, 9, frame)
-      (7..10).each { |x| (3..11).each { |y| c.set(x, y, [70, 46, 30, 255]) } }
-      c.set(9, 7, [210, 180, 80, 255]) # poignée
-      (6..11).each { |x| c.set(x, 2, frame) }
+      rect.(3, 4, 12, 4, shade(base, 18))            # linteau
+      rect.(3, 5, 12, 23, frame)                     # encadrement
+      wood = [[86, 56, 34, 255], [60, 70, 84, 255], [96, 40, 36, 255], [52, 74, 56, 255]].sample(random: rng)
+      rect.(4, 6, 11, 23, wood)                      # porte : 8 x 18
+      window(c, rng, 5, 10, 7, 12, wood, lit_chance: 0.3) # imposte vitrée
+      rect.(5, 15, 10, 15, shade(wood, -20))         # panneau
+      rect.(5, 19, 10, 19, shade(wood, -20))
+      c.set(10, 17, [210, 180, 80, 255])             # poignée
+      c.set(10, 16, [160, 130, 60, 255])
+      rect.(2, 23, 13, 23, shade(base, -25))         # seuil
     else
       xs, (y0, y1) = WINDOW_LAYOUTS.fetch(style)
       xs.each { |x0, x1| window(c, rng, x0, x1, y0, y1, frame) }
       if style == :beige # rebord sous la fenêtre
-        (3..12).each { |x| c.set(x, y1 + 1, [230, 222, 205, 255]) }
+        (2..13).each { |x| c.set(x, y1 + 1, [230, 222, 205, 255]) }
+      end
+      if style == :brick # linteaux clairs au-dessus des fenêtres
+        xs.each { |x0, x1| (x0..x1).each { |x| c.set(x, y0 - 1, [196, 170, 140, 255]) } }
       end
       if style == :slate # montants du mur-rideau
         [5, 10].each { |x| (y0..y1).each { |y| c.set(x, y, frame) } }
@@ -431,7 +438,31 @@ module Textures
     Gosu::Image.new(c, retro: true, tileable: true) # tileable : pas de joint entre deux morceaux
   end
 
-  # Une fenêtre : cadre sombre, vitre sombre / reflet / allumée.
+  AWNING_COLORS = [[190, 50, 50, 255], [40, 110, 160, 255], [60, 140, 70, 255], [200, 150, 40, 255]].freeze
+  AWNING_WHITE = [235, 235, 230, 255].freeze
+
+  # Toile de store (16 x 7) : rayures de 2 pixels, plus sombre vers le bas
+  # (le haut est contre le mur).
+  def awning(color)
+    c = Canvas.new(T, 7)
+    7.times do |y|
+      T.times do |x|
+        col = (x / 2).even? ? color : AWNING_WHITE
+        c.set(x, y, shade(col, -4 * y))
+      end
+    end
+    Gosu::Image.new(c, retro: true, tileable: true)
+  end
+
+  # Bord avant du store (16 x 3) : simple bande rayée, un peu plus sombre.
+  def awning_edge(color)
+    c = Canvas.new(T, 3)
+    3.times { |y| T.times { |x| c.set(x, y, shade((x / 2).even? ? color : AWNING_WHITE, -30)) } }
+    Gosu::Image.new(c, retro: true, tileable: true)
+  end
+
+  # Une fenêtre : cadre sombre, vitre sombre / reflet / allumée, croisillons
+  # sur les grandes fenêtres.
   def window(c, rng, x0, x1, y0, y1, frame, lit_chance: 0.12)
     r = rng.rand
     glass = if r < lit_chance then [236, 212, 128, 255]
@@ -444,8 +475,14 @@ module Textures
         c.set(x, y, edge ? frame : glass)
       end
     end
-    # petit reflet en diagonale
-    c.set(x0 + 1, y0 + 1, shade(glass, 50)) if x1 - x0 > 2 && y1 - y0 > 2
+    # croisillons : traverse aux deux cinquièmes, meneau au milieu si large
+    (x0..x1).each { |x| c.set(x, y0 + ((y1 - y0) * 0.4).round, frame) } if y1 - y0 >= 9
+    (y0..y1).each { |y| c.set(x0 + (x1 - x0) / 2, y, frame) } if x1 - x0 >= 9 && x1 - x0 < 15
+    # reflet en diagonale
+    if x1 - x0 > 3 && y1 - y0 > 3
+      c.set(x0 + 1, y0 + 2, shade(glass, 50))
+      c.set(x0 + 2, y0 + 1, shade(glass, 50))
+    end
   end
 
   # ------------------------------------------------------ Volumes des toits
@@ -481,31 +518,120 @@ module Textures
 
   # ------------------------------------------------------ Arbres, lampadaires
 
-  # Feuillage pour les arbres en cubes (16 x 16) : touffes de verts, quelques
-  # trous sombres et reflets clairs.
-  def leaves(seed)
+  # Feuillage d'arbre en pixel art (26 x 24), dessiné de face : un gros nuage
+  # de touffes rondes, éclairé du haut-gauche (4 tons), au bord découpé et
+  # cerné de sombre. Affiché toujours face à la caméra.
+  CROWN_W = 26
+  CROWN_H = 24
+  CROWN_PALETTES = [
+    [[30, 70, 38], [48, 102, 48], [74, 136, 60], [120, 176, 82]],   # vert franc
+    [[26, 66, 52], [40, 98, 64], [66, 130, 80], [110, 166, 104]],   # vert bleuté
+    [[48, 78, 32], [72, 112, 42], [104, 146, 56], [154, 186, 86]]   # vert jaune
+  ].freeze
+
+  def tree_crown(seed)
     rng = Random.new(seed)
-    c = Canvas.new(16, 16)
-    greens = [[58, 116, 52], [66, 128, 58], [50, 104, 46], [78, 142, 66]]
-    16.times { |y| 16.times { |x| c.set(x, y, [*greens[rng.rand < 0.5 ? 0 : rng.rand(4)], 255]) } }
-    rng.rand(6..9).times do # touffes plus claires (2 x 2)
-      x = rng.rand(15)
-      y = rng.rand(15)
-      [[0, 0], [1, 0], [0, 1]].each { |dx, dy| c.set(x + dx, y + dy, [96, 160, 80, 255]) }
+    pal = CROWN_PALETTES[seed % CROWN_PALETTES.size]
+    w = CROWN_W
+    h = CROWN_H
+    cx = w / 2.0
+    cy = h / 2.0 + 0.5
+    c = Canvas.new(w, h)
+    # touffes : une grosse au centre, d'autres sur le pourtour (en relief)
+    blobs = [[cx, cy, 8.5, 0.0]]
+    n = rng.rand(7..9)
+    n.times do |i|
+      a = (i + rng.rand(-0.3..0.3)) * 2 * Math::PI / n
+      r = rng.rand(4.2..5.6)
+      d = 11.2 - r
+      blobs << [cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.9, r, 3.0 + Math.sin(a) * 1.5]
     end
-    rng.rand(5..8).times { c.set(rng.rand(16), rng.rand(16), [34, 74, 34, 255]) } # creux d'ombre
-    Gosu::Image.new(c, retro: true, tileable: true)
+    rng.rand(2..3).times do # quelques touffes devant, à l'intérieur
+      blobs << [cx + rng.rand(-5.0..5.0), cy + rng.rand(-4.0..5.0), rng.rand(3.5..4.5), 7.0]
+    end
+    lx, ly, lz = -0.5, -0.7, 0.55
+    ln = Math.sqrt(lx * lx + ly * ly + lz * lz)
+    h.times do |y|
+      w.times do |x|
+        px = x + 0.5
+        py = y + 0.5
+        best = nil
+        blobs.each do |bx, by, r, lift|
+          d2 = (px - bx)**2 + (py - by)**2
+          next if d2 > r * r
+
+          z = Math.sqrt(r * r - d2) + lift
+          best = [z, bx, by, r] if best.nil? || z > best[0]
+        end
+        next unless best
+
+        _, bx, by, r = best
+        nx = (px - bx) / r
+        ny = (py - by) / r
+        nz = Math.sqrt([1 - nx * nx - ny * ny, 0].max)
+        light = (nx * lx + ny * ly + nz * lz) / ln
+        light -= (py - cy) / h * 0.5            # le bas du feuillage est dans l'ombre
+        light += rng.rand(-0.14..0.14)          # grain des feuilles
+        tone = if light < 0.05 then 0
+               elsif light < 0.4 then 1
+               elsif light < 0.72 then 2
+               else 3
+               end
+        c.set(x, y, [*pal[tone], 255])
+      end
+    end
+    # bord découpé : quelques pixels du contour enlevés (effet de feuilles)
+    edge = []
+    h.times do |y|
+      w.times do |x|
+        next if c.get(x, y)[3].zero?
+
+        out = [[1, 0], [-1, 0], [0, 1], [0, -1]].any? do |dx, dy|
+          nx = x + dx
+          ny = y + dy
+          nx.negative? || ny.negative? || nx >= w || ny >= h || c.get(nx, ny)[3].zero?
+        end
+        edge << [x, y] if out
+      end
+    end
+    edge.each { |x, y| c.set(x, y, [0, 0, 0, 0]) if rng.rand < 0.3 }
+    c
   end
 
-  # Écorce (8 x 16) : bandes verticales brunes.
-  def bark(seed)
-    rng = Random.new(seed)
-    c = Canvas.new(8, 16)
-    browns = [[92, 66, 42], [80, 56, 36], [104, 76, 48]]
-    16.times do |y|
-      8.times { |x| c.set(x, y, [*browns[(x + (rng.rand < 0.25 ? 1 : 0)) % 3], 255]) }
+  TREE_W = CROWN_W
+  TREE_H = 36 # feuillage + tronc
+
+  # Arbre entier en une image (26 x 36) : tronc avec racines et départs de
+  # branches, feuillage par-dessus, contour sombre autour du tout.
+  def tree_sprite(seed)
+    rng = Random.new(seed * 7 + 1)
+    crown = tree_crown(seed)
+    pal = CROWN_PALETTES[seed % CROWN_PALETTES.size]
+    c = Canvas.new(TREE_W, TREE_H)
+    light = [128, 94, 60, 255]
+    mid = [100, 70, 44, 255]
+    dark = [72, 50, 32, 255]
+    (16...TREE_H).each do |y|
+      flare = y >= TREE_H - 3 ? TREE_H - 3 - y : 0 # racines : plus large en bas
+      x0 = 11 + flare
+      x1 = 14 - flare
+      (x0..x1).each do |x|
+        col = if x == x0 then light elsif x == x1 then dark else mid end
+        col = dark if rng.rand < 0.12 # nœuds de l'écorce
+        c.set(x, y, col)
+      end
     end
-    Gosu::Image.new(c, retro: true, tileable: true)
+    # départs de branches sous le feuillage
+    [[10, 21], [9, 20], [8, 19], [15, 20], [16, 19], [17, 18]].each { |x, y| c.set(x, y, mid) }
+    # feuillage par-dessus
+    CROWN_H.times do |y|
+      CROWN_W.times do |x|
+        px = crown.get(x, y)
+        c.set(x, y, px) if px[3].positive?
+      end
+    end
+    outline(c, [*pal[0].map { |v| (v * 0.55).round }, 255])
+    Gosu::Image.new(c, retro: true)
   end
 
   # ------------------------------------------------------------------ ciel
@@ -571,49 +697,29 @@ module Textures
     Gosu::Image.new(c, retro: true)
   end
 
-  # Assise de banc à lattes, vue de dessus (14 x 5, ou 5 x 14 si verticale).
-  def bench_seat(along_x)
-    w, h = along_x ? [14, 5] : [5, 14]
+  # Banc "carré" : des pavés tout simples, avec des planches dessinées.
+  BENCH_WOOD = [[96, 62, 36], [150, 100, 58], [180, 126, 74]].freeze # joint, bois, arête claire
+
+  # Planches vues de face (w x h) : bandes de 2 pixels séparées par un joint.
+  def bench_planks(w, h)
     c = Canvas.new(w, h)
-    wood = [138, 96, 58, 255]
-    gap  = [82, 56, 34, 255]
+    seam, wood, light = BENCH_WOOD.map { |rgb| [*rgb, 255] }
+    rng = Random.new(w * 13 + h)
     h.times do |y|
       w.times do |x|
-        across = along_x ? y : x # position en travers des lattes
-        c.set(x, y, across.odd? ? gap : shade(wood, (x + y).even? ? 0 : -8))
+        col = case y % 3
+              when 0 then light
+              when 1 then wood
+              else seam
+              end
+        col = shade(col, -12) if col.equal?(wood) && rng.rand < 0.2 # veinure
+        c.set(x, y, col)
       end
     end
     Gosu::Image.new(c, retro: true)
   end
 
-  # Face de cabine téléphonique (10 x 22, vue de face) : cadre rouge,
-  # bandeau "TEL", vitres à petits carreaux, soubassement plein.
-  def booth_side
-    w = 10
-    h = 22
-    c = Canvas.new(w, h)
-    red  = [184, 34, 34, 255]
-    dark = [120, 20, 20, 255]
-    glass = [150, 196, 214, 230]
-    h.times { |y| w.times { |x| c.set(x, y, red) } }
-    (1..8).each { |x| (1..3).each { |y| c.set(x, y, [236, 236, 228, 255]) } } # bandeau
-    [2, 3, 5, 6, 7].each { |x| c.set(x, 2, dark) }                         # "TEL" stylisé
-    (2..7).each do |x|
-      (5..16).each { |y| c.set(x, y, (x == 4 || x == 5) && y.even? ? red : glass) }
-    end
-    [8, 12].each { |y| (2..7).each { |x| c.set(x, y, red) } } # croisillons
-    (0...w).each { |x| c.set(x, h - 1, dark) }
-    Gosu::Image.new(c, retro: true, tileable: true)
-  end
-
-  def booth_top
-    c = Canvas.new(10, 10)
-    10.times { |y| 10.times { |x| c.set(x, y, [168, 30, 30, 255]) } }
-    (2..7).each { |i| c.set(i, 2, [206, 60, 56, 255]); c.set(2, i, [206, 60, 56, 255]) }
-    (3..6).each { |x| (3..6).each { |y| c.set(x, y, [150, 26, 26, 255]) } }
-    outline_rect(c, [100, 16, 16, 255])
-    Gosu::Image.new(c, retro: true)
-  end
+  def bench_parts = { seat: bench_planks(16, 5), back: bench_planks(16, 6) }
 
   LIGHT_COLORS = {
     red:    [[255, 64, 50], [70, 18, 16]],    # [allumé, éteint]
@@ -650,12 +756,6 @@ module Textures
     Gosu::Image.new(c, retro: true)
   end
 
-  # Contour sur le bord de l'image elle-même.
-  def outline_rect(c, color)
-    c.columns.times { |x| c.set(x, 0, color); c.set(x, c.rows - 1, color) }
-    c.rows.times { |y| c.set(0, y, color); c.set(c.columns - 1, y, color) }
-  end
-
   # Tête de lampadaire, vue de dessus, orientée vers le HAUT (vers la route).
   def lamp_head
     c = Canvas.new(6, 9)
@@ -665,6 +765,112 @@ module Textures
     c.set(3, 1, [250, 236, 170, 255])
     outline(c, [40, 42, 46, 255])
     Gosu::Image.new(c, retro: true)
+  end
+
+  # ------------------------------------------------------------ panneaux
+
+  # Côté de la plaque : le STOP est plus grand (pour écrire "STOP").
+  def sign_size(kind) = kind == :stop ? 15 : 10
+
+  # Plaque d'un panneau (contour compris), vue de face ou de dos (gris).
+  # kind : :stop, :crossing (passage piétons), :limit50
+  def sign_plate(kind, side)
+    n = sign_size(kind)
+    c = Canvas.new(n + 2, n + 2)
+    shape = sign_shape(kind)
+    if side == :front
+      sign_face(c, kind, shape)
+    else # dos : métal gris, fixation au milieu
+      shape.each { |x, y| c.set(x + 1, y + 1, [132, 136, 142, 255]) }
+      cx = (n + 2) / 2
+      (n / 3..n - n / 3).each { |y| c.set(cx - 1, y, [96, 100, 106, 255]); c.set(cx, y, [96, 100, 106, 255]) }
+    end
+    outline(c, [20, 20, 24, 255])
+    Gosu::Image.new(c, retro: true)
+  end
+
+  # Pixels (x, y) de la plaque selon sa forme.
+  def sign_shape(kind)
+    n = sign_size(kind)
+    all = (0...n).to_a.product((0...n).to_a)
+    m = n - 1
+    case kind
+    when :stop # octogone : coins coupés
+      all.reject { |x, y| [x, m - x].min + [y, m - y].min < 4 }
+    when :limit50 # disque
+      all.select { |x, y| (x - m / 2.0)**2 + (y - m / 2.0)**2 <= (n / 2.0)**2 + 0.5 }
+    else
+      all
+    end
+  end
+
+  def sign_face(c, kind, shape)
+    white = [236, 236, 230, 255]
+    black = [24, 24, 26, 255]
+    put = ->(x, y, col) { c.set(x + 1, y + 1, col) }
+    case kind
+    when :stop
+      red = [186, 34, 34, 255]
+      shape.each { |x, y| put.(x, y, red) }
+      letters = {
+        "S" => ["XXX", "X..", "XXX", "..X", "XXX"], "T" => ["XXX", ".X.", ".X.", ".X.", ".X."],
+        "O" => ["XXX", "X.X", "X.X", "X.X", "XXX"], "P" => ["XXX", "X.X", "XXX", "X..", "X.."]
+      }
+      "STOP".each_char.with_index do |ch, i| # 4 lettres de 3 pixels, 1 pixel d'écart
+        letters[ch].each_with_index do |row, dy|
+          row.each_char.with_index { |px, dx| put.(i * 4 + dx, 5 + dy, white) if px == "X" }
+        end
+      end
+    when :crossing
+      blue = [40, 92, 180, 255]
+      shape.each { |x, y| put.(x, y, blue) }
+      (2..8).each { |y| (5 - (y - 2) / 2..4 + (y - 2) / 2 + 1).each { |x| put.(x, y, white) } } # triangle
+      [[5, 4], [4, 5], [5, 5], [5, 6], [4, 7], [6, 7]].each { |x, y| put.(x, y, black) } # piéton
+      (1..8).each { |x| put.(x, 8, black) if x.even? } # bandes du passage
+    when :limit50
+      red = [200, 36, 36, 255]
+      shape.each { |x, y| put.(x, y, (x - 4.5)**2 + (y - 4.5)**2 > 17.0 ? red : white) } # anneau fin
+      five = ["XXX", "X..", "XXX", "..X", "XXX"]
+      zero = ["XXX", "X.X", "X.X", "X.X", "XXX"]
+      [[five, 1], [zero, 5]].each do |digit, x0| # 3 + 1 + 3 pixels, centré
+        digit.each_with_index { |row, dy| row.each_char.with_index { |ch, dx| put.(x0 + dx, 3 + dy, black) if ch == "X" } }
+      end
+    end
+  end
+
+  # Face de cabine téléphonique (10 x 22, vue de face) : cadre rouge,
+  # bandeau "TEL", vitres à petits carreaux, soubassement plein.
+  def booth_side
+    w = 10
+    h = 22
+    c = Canvas.new(w, h)
+    red  = [184, 34, 34, 255]
+    dark = [120, 20, 20, 255]
+    glass = [150, 196, 214, 230]
+    h.times { |y| w.times { |x| c.set(x, y, red) } }
+    (1..8).each { |x| (1..3).each { |y| c.set(x, y, [236, 236, 228, 255]) } } # bandeau
+    [2, 3, 5, 6, 7].each { |x| c.set(x, 2, dark) }                         # "TEL" stylisé
+    (2..7).each do |x|
+      (5..16).each { |y| c.set(x, y, (x == 4 || x == 5) && y.even? ? red : glass) }
+    end
+    [8, 12].each { |y| (2..7).each { |x| c.set(x, y, red) } } # croisillons
+    (0...w).each { |x| c.set(x, h - 1, dark) }
+    Gosu::Image.new(c, retro: true, tileable: true)
+  end
+
+  def booth_top
+    c = Canvas.new(10, 10)
+    10.times { |y| 10.times { |x| c.set(x, y, [168, 30, 30, 255]) } }
+    (2..7).each { |i| c.set(i, 2, [206, 60, 56, 255]); c.set(2, i, [206, 60, 56, 255]) }
+    (3..6).each { |x| (3..6).each { |y| c.set(x, y, [150, 26, 26, 255]) } }
+    outline_rect(c, [100, 16, 16, 255])
+    Gosu::Image.new(c, retro: true)
+  end
+
+  # Contour sur le bord de l'image elle-même.
+  def outline_rect(c, color)
+    c.columns.times { |x| c.set(x, 0, color); c.set(x, c.rows - 1, color) }
+    c.rows.times { |y| c.set(0, y, color); c.set(c.columns - 1, y, color) }
   end
 
   # ------------------------------------------------------------ Véhicules

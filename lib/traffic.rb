@@ -31,8 +31,12 @@ class Traffic
 
   # Un chauffeur et son trajet.
   # detour : nombre de points de dépassement restant en tête du trajet (0 = aucun)
+  # stop_wait / stop_done : arrêt marqué au STOP
   Driver = Struct.new(:car, :dir, :kx, :ky, :turn, :dir2, :entry, :stop, :path,
-                      :committed, :lost_time, :blocked_time, :detour, :stuck_time, :honk_cd)
+                      :committed, :lost_time, :blocked_time, :detour, :stuck_time, :honk_cd,
+                      :stop_wait, :stop_done)
+
+  STOP_WAIT = 0.8 # secondes à l'arrêt au STOP avant de repartir
 
   PARKED_GAP  = 30   # distance supplémentaire derrière une voiture garée
   DETOUR_WAIT = 1.2  # secondes derrière une voiture immobile avant de la dépasser
@@ -62,6 +66,7 @@ class Traffic
   end
 
   def update(dt, map, player, peds, camera, driving)
+    @dt = dt
     @honks.clear
     @honk_cd -= dt
     populate(player, camera)
@@ -129,6 +134,8 @@ class Traffic
     drv.entry = entry_point(kx, ky, d)
     drv.stop = stop_point(kx, ky, d)
     drv.committed = false
+    drv.stop_wait = 0.0
+    drv.stop_done = false
 
     out = exit_point(kx, ky, drv.dir2)
     drv.path = if drv.turn == :straight
@@ -206,13 +213,25 @@ class Traffic
       v = [v, Math.sqrt(turn_v**2 + 2 * DECEL * [to_entry, 0].max)].min
     end
 
-    # Feu / priorité, tant qu'on n'est pas engagé dans le carrefour.
+    # Feu / STOP / priorité, tant qu'on n'est pas engagé dans le carrefour.
     unless drv.committed
       axis = d[0].zero? ? :ns : :ew
-      light = @scenery.intersection_state(drv.kx, drv.ky, axis)
-      # À l'orange, on ne passe que si l'on ne peut plus s'arrêter avant la ligne.
-      can_stop = to_stop > car.speed**2 / (2 * Car::BRAKE * 0.9) + 2
-      must_stop = light == :red || (light == :yellow && can_stop)
+      must_stop = false
+      if @scenery.lights_at?(drv.kx, drv.ky)
+        light = @scenery.intersection_state(drv.kx, drv.ky, axis)
+        # À l'orange, on ne passe que si l'on ne peut plus s'arrêter avant la ligne.
+        can_stop = to_stop > car.speed**2 / (2 * Car::BRAKE * 0.9) + 2
+        must_stop = light == :red || (light == :yellow && can_stop)
+      elsif @scenery.stop_axis(drv.kx, drv.ky) == axis
+        # STOP : arrêt complet à la ligne, puis on repart quand c'est libre.
+        unless drv.stop_done
+          if to_stop < 10 && car.speed.abs < 3
+            drv.stop_wait += @dt
+            drv.stop_done = drv.stop_wait > STOP_WAIT && cross_clear?(drv)
+          end
+          must_stop = !drv.stop_done
+        end
+      end
       must_stop ||= exit_blocked?(drv) # ne pas rester coincé au milieu du carrefour
       v = [v, stop_speed(to_stop - 4)].min if must_stop
     end
@@ -394,6 +413,22 @@ class Traffic
     return 0.0 if dist <= 0
 
     Math.sqrt(2 * DECEL * dist)
+  end
+
+  # Au STOP : personne dans le carrefour, ni personne qui y arrive.
+  def cross_clear?(drv)
+    cx, cy = center(drv.kx, drv.ky)
+    @cars.none? do |o|
+      next false if o.equal?(drv.car)
+
+      dx = o.x - cx
+      dy = o.y - cy
+      dist = Math.hypot(dx, dy)
+      next true if dist < HALF + 6 # dans le carrefour
+      next false if dist > 150 || o.speed.abs < 5
+
+      dx * o.vx + dy * o.vy < 0 # s'en approche
+    end
   end
 
   # Tourner à gauche : on laisse passer ceux d'en face.

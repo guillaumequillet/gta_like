@@ -1,7 +1,7 @@
 # Cycle jour / nuit : l'heure avance, et donne la lumière ambiante, la teinte
 # du ciel et le niveau de "nuit" (qui allume lampadaires, phares, fenêtres).
 class DayCycle
-  DAY_LENGTH = 8 * 60.0 # secondes réelles pour 24 heures de jeu (1 h = 20 s)
+  DAY_LENGTH = 4 * 60.0 # secondes réelles pour 24 heures de jeu (1 h = 10 s)
 
   # Repères de la journée : [heure, lumière ambiante (r, g, b), teinte du ciel, nuit 0..1]
   KEYS = [

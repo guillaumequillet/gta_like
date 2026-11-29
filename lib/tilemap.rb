@@ -5,7 +5,6 @@ require_relative "city"
 # Chaque case a une pile d'images (base + calques : bordures, marquages),
 # dessinée par OpenGL (voir gl/gl_world.rb).
 class Tilemap
-  SHADOW_PER_FLOOR = 3 # longueur de l'ombre portée par étage (pixels monde)
 
   attr_reader :width, :height, :city
 

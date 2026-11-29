@@ -22,7 +22,8 @@ class Buildings
     copper:   [[true, false], [true, false, false]]
   }.freeze
 
-  Wall = Struct.new(:ax, :ay, :bx, :by, :floors) # floors : [[n° d'étage, image], ...]
+  # floors : [[n° d'étage, image], ...] ; awning : couleur du store (vitrine) ou nil
+  Wall = Struct.new(:ax, :ay, :bx, :by, :floors, :awning)
   Entry = Struct.new(:building, :x0, :y0, :x1, :y1, :height, :roof, :walls, :props)
 
   # Équipement posé sur un toit : une boîte (emprise x0..x1, y0..y1, hauteur h
@@ -61,7 +62,8 @@ class Buildings
     y1 = (b.ty + b.th) * t
     pattern = WINDOW_PATTERNS.fetch(b.style).sample(random: @rng)
     plain = %i[blank blank pipe pilaster].sample(random: @rng) # décor des pans pleins
-    style = [b.style, pattern, plain]
+    awning = Textures::AWNING_COLORS.sample(random: @rng) # même store pour tout l'immeuble
+    style = [b.style, pattern, plain, awning]
     walls = {
       # case voisine (pour les murs mitoyens) + extrémités a -> b vues de l'extérieur
       south: (0...b.tw).map { |i| wall(b, style, i, b.tx + i, b.ty + b.th, x0 + i * t, y1, x0 + (i + 1) * t, y1) },
@@ -80,14 +82,16 @@ class Buildings
     start = neighbour ? neighbour.floors : 0
     return nil if start >= b.floors
 
-    name, pattern, plain = style
+    name, pattern, plain, awning = style
     has_window = pattern[col % pattern.size]
+    shop = false
     floors = (start...b.floors).map do |f|
       kind = has_window ? :window : plain
       kind = ground_floor_kind || kind if f.zero?
+      shop = true if kind == :shop
       [f, facade(name, kind)]
     end
-    Wall.new(ax, ay, bx, by, floors)
+    Wall.new(ax, ay, bx, by, floors, shop ? awning : nil)
   end
 
   # Rez-de-chaussée : parfois une vitrine ou une porte, sinon le motif normal.

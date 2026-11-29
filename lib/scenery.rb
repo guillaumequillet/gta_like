@@ -4,8 +4,8 @@ require_relative "textures"
 # tricolores (placement, collisions, cycle des feux, poteaux arrachés).
 # Le dessin en 3D est fait par OpenGL (voir gl/world_mesh.rb et gl/gl_world.rb).
 class Scenery
-  # low / high : textures de feuillage du gros cube et du petit cube du dessus
-  Tree  = Struct.new(:x, :y, :scale, :low, :high)
+  # sprite : image de l'arbre entier (toujours face à la caméra)
+  Tree  = Struct.new(:x, :y, :scale, :sprite)
   # fallen : angle de chute (degrés) une fois arraché, nil s'il est debout
   # fall_t : secondes écoulées depuis l'arrachage (animation de la chute)
   Lamp  = Struct.new(:x, :y, :dx, :dy, :fallen, :fall_t) # (dx, dy) : direction de la route
@@ -13,6 +13,9 @@ class Scenery
   Booth = Struct.new(:x, :y)
   # face : direction vers laquelle les feux sont tournés ; axis : :ns ou :ew
   Light = Struct.new(:x, :y, :fx, :fy, :axis, :offset, :fallen, :fall_t)
+  # Panneau : (fx, fy) direction vers laquelle il est tourné ; kind : :stop,
+  # :crossing (passage piétons) ou :limit50
+  Sign  = Struct.new(:x, :y, :fx, :fy, :kind, :fallen, :fall_t)
 
   FALL_TIME = 0.6 # durée de la chute d'un poteau arraché (secondes)
 
@@ -37,6 +40,7 @@ class Scenery
   LIGHT_CYCLE = 17.0
   LIGHT_POLE_H = 18.0
   LIGHT_HEAD = [18.0, 28.0] # hauteur bas / haut du boîtier
+  SIGN_POLE = 12.0 # hauteur du bas de la plaque des panneaux
 
 
 
@@ -47,16 +51,19 @@ class Scenery
     @city = city
     @rng = Random.new(seed + 555)
     @time = 0.0
-    @leaves = Array.new(3) { |i| Textures.leaves(seed + i) }
-    @bark = Textures.bark(seed)
-    @tree_shadow = Textures.blob_shadow(24, 16)
-    @small_shadow = Textures.blob_shadow(16, 12)
-    @lamp_head = Textures.lamp_head
-    @bench_seat = { true => Textures.bench_seat(true), false => Textures.bench_seat(false) }
+    @tree_sprites = Array.new(6) { |i| Textures.tree_sprite(seed + i) }
+    @round_shadow = Textures.blob_shadow(16, 16) # étirée sous chaque objet
+    @bench = Textures.bench_parts
     @booth_side = Textures.booth_side
     @booth_top  = Textures.booth_top
+    @lamp_head = Textures.lamp_head
     @light_faces = %i[red yellow green].to_h { |s| [s, Textures.light_face(s)] }
     @light_tops = {}
+    @sign_plates = %i[stop crossing limit50].to_h do |kind|
+      [kind, %i[front back].to_h { |side| [side, Textures.sign_plate(kind, side)] }]
+    end
+    @kmax = (city.width - City::ROAD) / City::PERIOD # carrefours : 0..kmax, 0..lmax
+    @lmax = (city.height - City::ROAD) / City::PERIOD
     @items = []
     @obstacles = Hash.new { |h, k| h[k] = [] } # case -> [[x, y, rayon, objet], ...]
     @broken = []
@@ -68,14 +75,32 @@ class Scenery
 
   # Images du mobilier (pour le rendu OpenGL).
   def art
-    { tree_shadow: @tree_shadow, small_shadow: @small_shadow, lamp_head: @lamp_head, bark: @bark,
-      bench_seat: @bench_seat, booth_side: @booth_side, booth_top: @booth_top,
-      light_faces: @light_faces }
+    { round_shadow: @round_shadow, bench: @bench, booth_side: @booth_side, booth_top: @booth_top,
+      lamp_head: @lamp_head, light_faces: @light_faces, sign_plates: @sign_plates }
   end
 
   # Dessus d'un feu, avec la couleur allumée du côté de la face.
   def light_top(side, state)
     @light_tops[[side, state]] ||= Textures.light_top(side, state)
+  end
+
+  # Toutes les images dessinées à chaque image (à ranger d'avance dans l'atlas).
+  def sprite_images
+    tops = %i[north south east west].product(%i[red yellow green]).map { |side, state| light_top(side, state) }
+    @tree_sprites + [@lamp_head] + @light_faces.values + tops + @sign_plates.values.flat_map(&:values)
+  end
+
+  # Carrefours de la route qui fait le tour de la ville : pas de feux.
+  # Ceux en T ont un STOP pour la rue qui arrive (l'autre axe a la priorité).
+  def ring?(kx, ky) = kx.zero? || ky.zero? || kx == @kmax || ky == @lmax
+  def corner?(kx, ky) = [0, @kmax].include?(kx) && [0, @lmax].include?(ky)
+  def lights_at?(kx, ky) = !ring?(kx, ky)
+
+  # Axe (:ns ou :ew) qui doit marquer l'arrêt au STOP, ou nil.
+  def stop_axis(kx, ky)
+    return nil unless ring?(kx, ky) && !corner?(kx, ky)
+
+    ky.zero? || ky == @lmax ? :ns : :ew
   end
 
   def update(dt)
@@ -138,7 +163,7 @@ class Scenery
 
       reach = v * dt + 3
       obstacles_near(car.x, car.y, car.length).each do |ox, oy, r, item|
-        next unless item.is_a?(Lamp) || item.is_a?(Light)
+        next unless item.is_a?(Lamp) || item.is_a?(Light) || item.is_a?(Sign)
         next if item.fallen
         next unless car.contains?(ox, oy, r + reach) # touché à la prochaine image
 
@@ -178,7 +203,7 @@ class Scenery
   end
 
   def new_tree(x, y, scale)
-    Tree.new(x, y, scale, @leaves.sample(random: @rng), @leaves.sample(random: @rng))
+    Tree.new(x, y, scale, @tree_sprites.sample(random: @rng))
   end
 
   def add_bench(x, y, dx, dy)
@@ -211,13 +236,17 @@ class Scenery
           add(new_tree(*at.(i, CURB_TREE), @rng.rand(0.85..1.1)), TRUNK_R) if @rng.rand < 0.7
         end
         add_bench(*at.(11, CURB_BENCH), dx, dy) if @rng.rand < 0.35
+        # limitation de vitesse, tournée vers les voitures de la voie la plus proche
+        add(Sign.new(*at.(7, CURB_LAMP), dy, -dx, :limit50), POLE_R) if @rng.rand < 0.12
         add(Booth.new(*at.(5, CURB_BOOTH)), 6.0) if @rng.rand < 0.1
       end
     end
   end
 
   # Un feu à chaque coin de carrefour, pour la circulation qui arrive
-  # (on roule à droite : le feu est au coin avant droit).
+  # (on roule à droite : le feu est au coin avant droit). Sur la route du
+  # tour de ville : STOP pour la rue qui arrive, panneau "passage piétons"
+  # pour la route prioritaire, rien aux quatre coins de la ville.
   def place_traffic_lights
     t = Config::TILE
     p = City::PERIOD
@@ -226,7 +255,10 @@ class Scenery
       (0..(@city.height - r) / p).each do |ky|
         ix = kx * p
         iy = ky * p
+        next if corner?(kx, ky)
+
         offset = intersection_offset(kx, ky) # carrefours désynchronisés
+        stop = stop_axis(kx, ky)
         [
           # coin (case trottoir), position du poteau, face, axe
           [[ix + r, iy + r], [(ix + r) * t + 5, (iy + r) * t + 5], [0, 1], :ns],   # vers le nord
@@ -236,7 +268,11 @@ class Scenery
         ].each do |(tx, ty), (x, y), (fx, fy), axis|
           next unless @city.kind(tx, ty) == :sidewalk
 
-          add(Light.new(x.to_f, y.to_f, fx, fy, axis, offset), POLE_R)
+          if stop
+            add(Sign.new(x.to_f, y.to_f, fx, fy, axis == stop ? :stop : :crossing), POLE_R)
+          else
+            add(Light.new(x.to_f, y.to_f, fx, fy, axis, offset), POLE_R)
+          end
         end
       end
     end

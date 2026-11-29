@@ -570,10 +570,7 @@ class GLWorld
 
     @atlas = Atlas.new
     (@crowd.images + @player.images).each { |img| @atlas.add(img) }
-    @scenery.art[:light_faces].each_value { |img| @atlas.add(img) }
-    %i[north south east west].product(%i[red yellow green]).each do |side, state|
-      @atlas.add(@scenery.light_top(side, state))
-    end
+    @scenery.sprite_images.each { |img| @atlas.add(img) }
 
     @world = WorldMesh.new(@atlas, @buildings, @scenery, @city)
     @static = {
@@ -849,23 +846,54 @@ class GLWorld
     end
   end
 
-  # Ce qui change d'une image à l'autre : personnages, têtes de feux,
-  # poteaux tombés. Renvoie [au sol (transparent), opaque].
+  # Ce qui change d'une image à l'autre (ou suit la caméra) : arbres en
+  # images, têtes des feux, poteaux arrachés. Renvoie [au sol (transparent), opaque].
   def dynamic_meshes(camera)
     ground = Mesh.new
     opaque = Mesh.new
+    right, up, = facing_axes(camera)
     visible(@scenery.items, camera, 40).each do |it|
-      if it.respond_to?(:fallen) && it.fallen
-        if it.fall_t < Scenery::FALL_TIME
+      case it
+      when Scenery::Tree
+        s = it.scale
+        # caméra dans le feuillage : on ne le dessine pas (il boucherait la vue)
+        next if Math.hypot(it.x - camera.eye[0], it.y - camera.eye[1]) < 26 * s
+
+        opaque.standing([it.x, it.y, 0.0], Textures::TREE_W * s, Textures::TREE_H * s, right, up,
+                        @atlas.add(it.sprite))
+      when Scenery::Sign
+        add_falling_sign(opaque, it) if it.fallen
+      when Scenery::Lamp, Scenery::Light
+        if !it.fallen
+          add_light_head(opaque, it) if it.is_a?(Scenery::Light)
+        elsif it.fall_t < Scenery::FALL_TIME
           add_falling(opaque, it) # en train de basculer
         else
           add_fallen(ground, it)  # couché au sol
         end
-      elsif it.is_a?(Scenery::Light)
-        add_light_head(opaque, it)
       end
     end
     [ground, opaque]
+  end
+
+  # Axes de l'écran dans le monde : droite (au sol) et haut (incliné comme
+  # la caméra), plus la direction du regard.
+  def facing_axes(camera)
+    a = camera.heading * Math::PI / 180
+    right = [Math.cos(a), Math.sin(a), 0.0]
+    f = camera.target.zip(camera.eye).map { |t, e| t - e }
+    n = Math.sqrt(f.sum { |v| v * v })
+    f = f.map { |v| v / n }
+    up = cross(f, right)
+    up = up.map(&:-@) if up[2].negative?
+    [right, up, f]
+  end
+
+  def cross(a, b) = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+  def normalize(v)
+    n = Math.sqrt(v.sum { |c| c * c })
+    n < 1e-6 ? nil : v.map { |c| c / n }
   end
 
   # Piétons et joueur : images debout tournées vers la caméra ; on choisit
@@ -885,7 +913,7 @@ class GLWorld
         next
       end
 
-      ground.flat_rot(p.x, p.y, 0, 14, 10, 0, shadow_uv)
+      ground.flat_rot(p.x, p.y, 0, 9, 9, 0, shadow_uv) # ombre ronde
       # angle entre la direction du personnage et la caméra (0 = il nous fait face)
       rel = (Gosu.angle(p.x, p.y, camera.eye[0], camera.eye[1]) - p.angle) % 360
       view = ((rel + 22.5) / 45).floor % 8
@@ -951,6 +979,34 @@ class GLWorld
            else @scenery.light_top(:north, :red)
            end
     mesh.flat_rot(ex, ey, 0, head.width * 1.3, head.height * 1.3, it.fallen, @atlas.add(head))
+  end
+
+  # Panneau arraché : le poteau bascule (puis reste couché), la plaque à
+  # deux faces suit, toujours dans le prolongement du poteau.
+  def add_falling_sign(mesh, it)
+    tilt = @scenery.tilt(it) * Math::PI / 180
+    a = it.fallen * Math::PI / 180
+    ux = Math.sin(a)
+    uy = -Math.cos(a)
+    axis = [ux * Math.sin(tilt), uy * Math.sin(tilt), Math.cos(tilt) + 0.0]
+    side = [-uy, ux, 0.0]
+    white = @atlas.white
+    z0 = Scenery::SIGN_POLE
+    plates = @scenery.art[:sign_plates][it.kind]
+    w = plates[:front].width
+    lift = 1.2 # couché : au-dessus du sol (le poteau a une épaisseur)
+    base = [it.x, it.y, lift * Math.sin(tilt)]
+    r0 = [it.fy.to_f, -it.fx.to_f, 0.0]
+    d = r0.zip(axis).sum { |p, q| p * q }
+    right = normalize(r0.zip(axis).map { |p, q| p - q * d }) || side
+    normal = cross(axis, right)
+    # poteau derrière la plaque, comme debout
+    pole_base = base.zip(normal).map { |p, n| p - n * WorldMesh::BACK_POLE }
+    mesh.beam(pole_base, axis, z0 + w / 2.0, 0.8, side, white, POLE_COLOR)
+    [[:front, WorldMesh::PLATE_GAP, 1], [:back, -WorldMesh::PLATE_GAP, -1]].each do |face, off, dir|
+      at = (0..2).map { |k| base[k] + axis[k] * z0 + normal[k] * off }
+      mesh.standing(at, w, w, right.map { |v| v * dir }, axis, @atlas.add(plates[face]))
+    end
   end
 
   def draw_skids(skids, matrix)

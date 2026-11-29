@@ -276,6 +276,8 @@ class Crowd
     return true unless light
 
     kx, ky, axis = light
+    return true unless @scenery.lights_at?(kx, ky) # STOP : les voitures s'arrêtent
+
     @scenery.intersection_state(kx, ky, axis) == :red
   end
 

@@ -59,6 +59,25 @@ class Mesh
          [u0, v0, u1, v1], UP, color)
   end
 
+  # Image centrée en c = [x, y, z], de taille w x h, tendue sur les axes
+  # right et up (vecteurs unitaires) : sert aux images face à la caméra.
+  def sprite(c, w, h, right, up, uv, color = WHITE)
+    hw = w / 2.0
+    hh = h / 2.0
+    pt = ->(sx, sy) { (0..2).map { |i| c[i] + right[i] * sx * hw + up[i] * sy * hh } }
+    quad(pt.(-1, 1), pt.(1, 1), pt.(1, -1), pt.(-1, -1), uv, UP, color)
+  end
+
+  # Image posée par son milieu bas en "base", tendue sur right (largeur) et
+  # up (hauteur) : arbres face à la caméra, poteaux qui tombent...
+  def standing(base, w, h, right, up, uv, mirror = false, color = WHITE)
+    u0, v0, u1, v1 = uv
+    u0, u1 = u1, u0 if mirror
+    hw = w / 2.0
+    pt = ->(sx, sy) { (0..2).map { |i| base[i] + right[i] * sx * hw + up[i] * sy * h } }
+    quad(pt.(-1, 1), pt.(1, 1), pt.(1, 0), pt.(-1, 0), [u0, v0, u1, v1], UP, color)
+  end
+
   # Boîte de (x0, y0) à (x1, y1), de la hauteur z0 à z1.
   # sides : { côté => [uv, couleur] } pour les 4 côtés ; top : [uv, couleur].
   # (pas de dessous : on ne le voit jamais d'en haut)
