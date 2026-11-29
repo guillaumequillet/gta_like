@@ -1222,13 +1222,29 @@ module Textures
   DETAIL_SHADE = 24 # traits intérieurs (portières...) : nettement plus doux
   BOX_ZONES = %i[box_side box_back box_top].freeze
 
+  SOFT_SHADE = 32   # plis intérieurs (capot / flanc, vitres...) : contour adouci
+  # Bords de chaque panneau qui forment la silhouette du véhicule (trait
+  # fort) ; les autres sont des plis entre deux faces (trait adouci).
+  SILHOUETTE = {
+    side: %i[left right bottom], cabin_side: %i[top], front: %i[left right bottom],
+    back: %i[left right bottom], glass: [],
+    box_side: %i[left right top], box_back: %i[left right top], box_top: %i[left right top bottom],
+    cab_side: %i[left bottom]
+  }.freeze
+
   def frame_zones(c, zones, body, box = nil)
     zones.each do |name, (x, y, w, h)|
       next if NO_FRAME.include?(name)
 
-      col = shade(box && BOX_ZONES.include?(name) ? box : body, -EDGE_SHADE)
-      (x...x + w).each { |i| c.set(i, y, col); c.set(i, y + h - 1, col) }
-      (y...y + h).each { |j| c.set(x, j, col); c.set(x + w - 1, j, col) }
+      base = box && BOX_ZONES.include?(name) ? box : body
+      strong = SILHOUETTE.fetch(name, %i[left right top bottom])
+      col = ->(side) { shade(base, strong.include?(side) ? -EDGE_SHADE : -SOFT_SHADE) }
+      top = col.(:top)
+      bottom = col.(:bottom)
+      (x...x + w).each { |i| c.set(i, y, top); c.set(i, y + h - 1, bottom) }
+      left = col.(:left)
+      right = col.(:right)
+      (y + 1...y + h - 1).each { |j| c.set(x, j, left); c.set(x + w - 1, j, right) }
     end
   end
 end

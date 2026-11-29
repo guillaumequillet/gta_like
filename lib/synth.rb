@@ -264,6 +264,22 @@ module Synth
     normalize(s, 0.95)
   end
 
+  # Petit jingle : notes (Hz) jouées l'une après l'autre, son doux de cloche.
+  def jingle(notes, step)
+    dur = step * notes.size + 0.5
+    s = Array.new(length(dur)) do |i|
+      t = i.to_f / RATE
+      notes.each_with_index.sum do |f, k|
+        u = t - k * step
+        next 0.0 if u.negative?
+
+        env = [u / 0.01, 1.0].min * Math.exp(-u * 4.0)
+        (Math.sin(TAU * f * u) + 0.3 * Math.sin(TAU * 2 * f * u)) * env
+      end
+    end
+    normalize(s, 0.6)
+  end
+
   # Tous les sons, par nom.
   def all
     {
@@ -276,7 +292,9 @@ module Synth
       door_open: -> { door(true) },
       door_close: -> { door(false) },
       thud: -> { thud },
-      explosion: -> { explosion }
+      explosion: -> { explosion },
+      mission_pass: -> { jingle([523.3, 659.3, 784.0, 1046.5], 0.11) },
+      mission_fail: -> { jingle([392.0, 349.2, 311.1, 261.6], 0.16) }
     }
   end
 end

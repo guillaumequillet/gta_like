@@ -34,9 +34,11 @@ class Traffic
   # stop_wait / stop_done : arrêt marqué au STOP
   Driver = Struct.new(:car, :dir, :kx, :ky, :turn, :dir2, :entry, :stop, :path,
                       :committed, :lost_time, :blocked_time, :detour, :stuck_time, :honk_cd,
-                      :stop_wait, :stop_done)
+                      :stop_wait, :stop_done, :ped_wait)
 
   STOP_WAIT = 0.8 # secondes à l'arrêt au STOP avant de repartir
+  PED_PATIENCE = 3.0 # arrêtée pour un piéton depuis ce temps : on repart au pas
+  CREEP = 12.0       # vitesse "au pas" (le piéton est poussé sur le côté)
 
   PARKED_GAP  = 30   # distance supplémentaire derrière une voiture garée
   DETOUR_WAIT = 1.2  # secondes derrière une voiture immobile avant de la dépasser
@@ -56,7 +58,11 @@ class Traffic
     @drivers = []
     @honks = []
     @honk_cd = 0.0
+    @kept = {}.compare_by_identity # voitures à ne jamais faire disparaître (missions)
   end
+
+  def keep(car) = @kept[car] = true
+  def unkeep(car) = @kept.delete(car)
 
   def driver_of(car) = @drivers.find { |d| d.car.equal?(car) }
 
@@ -262,10 +268,22 @@ class Traffic
       best = g
       blocker = o
     end
+    ped_gap = Float::INFINITY
     peds.each do |p|
+      next if p.down?
+
       g = gap_ahead(car, fx, fy, p.x, p.y, car.width / 2 + 3, car.length / 2 + 7)
-      best = [best, g].min if g
+      ped_gap = [ped_gap, g].min if g
     end
+    # Un piéton planté devant (coincé contre nous, perdu...) : après un moment,
+    # on avance au pas et il est poussé sur le côté, sinon tout le monde attend.
+    drv.ped_wait ||= 0.0
+    if ped_gap < [best, 25].min && car.speed.abs < 3
+      drv.ped_wait += @dt
+    elsif ped_gap > 40
+      drv.ped_wait = 0.0
+    end
+    best = [best, ped_gap].min unless drv.ped_wait > PED_PATIENCE && ped_gap < best
     by_player = blocker && blocker.equal?(driving) # bloqué par la voiture du joueur
     unless driving
       g = gap_ahead(car, fx, fy, player.x, player.y, car.width / 2 + 3, car.length / 2 + 7)
@@ -275,6 +293,7 @@ class Traffic
       end
     end
     v = [v, stop_speed(best)].min if best.finite?
+    v = [v, CREEP].min if drv.ped_wait > PED_PATIENCE # (au pas, même si la voie est libre)
     drv_by_player[drv] = by_player && best < 30
     [v, blocker, best]
   end
@@ -490,7 +509,7 @@ class Traffic
   def despawn(player, camera, driving)
     stuck = @drivers.select { |d| d.stuck_time > STUCK_LIMIT }.map(&:car)
     @cars.reject! do |c|
-      next false if c.equal?(driving)
+      next false if c.equal?(driving) || @kept.key?(c)
       next false if camera.sees?(c.x, c.y, 60)
       next false if Gosu.distance(c.x, c.y, player.x, player.y) < DESPAWN && !stuck.include?(c)
 

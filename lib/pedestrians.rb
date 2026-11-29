@@ -121,17 +121,39 @@ class Pedestrian
       nx = @x + dx / dist * step
       ny = @y + dy / dist * step
       # Une voiture (garée, accidentée...) barre le chemin : on ne lui
-      # rentre pas dedans.
+      # rentre pas dedans, on la contourne (pas de côté, du côté du but).
       # (si l'on est déjà coincé contre une carrosserie, on peut se dégager)
       if !crowd.car_at?(nx, ny) || crowd.car_at?(@x, @y)
         @x = nx
         @y = ny
+      elsif (side = sidestep(dx / dist, dy / dist, step, crowd))
+        @x, @y = side
       end
     end
     @moving = true
     @walk_dist += step
     turn_towards(Gosu.angle(0, 0, dx, dy), dt) if dist > 0.5
     check_progress(dt, dist, crowd)
+  end
+
+  # Contourne une voiture : on essaie de partir en biais, puis de côté
+  # (toujours du même côté tant qu'on longe la même voiture).
+  def sidestep(ux, uy, step, crowd)
+    @side ||= @rng.rand < 0.5 ? 1 : -1
+    [45, 90].each do |deg|
+      [@side, -@side].each do |s|
+        a = deg * s * Math::PI / 180
+        vx = ux * Math.cos(a) - uy * Math.sin(a)
+        vy = ux * Math.sin(a) + uy * Math.cos(a)
+        nx = @x + vx * step
+        ny = @y + vy * step
+        next if crowd.car_at?(nx, ny)
+
+        @side = s
+        return [nx, ny]
+      end
+    end
+    nil
   end
 
   # On n'avance plus vers son but (bloqué, bousculé) : au bout d'un moment,

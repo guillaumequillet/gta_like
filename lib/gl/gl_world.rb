@@ -420,6 +420,7 @@ class GLWorld
   # show_player : le joueur est à pied (sinon il est dans sa voiture).
   # day : le cycle jour / nuit (lumière ambiante, ciel, lumières de la nuit).
   attr_writer :particles # fumée et flammes (Particles)
+  attr_writer :mission   # repères de la mission en cours (Mission)
 
   def draw(camera, cars, skids, show_player, day)
     Gosu.gl(-100) do
@@ -884,7 +885,50 @@ class GLWorld
       end
     end
     add_particles(opaque, right, up)
+    add_mission_marks(ground, opaque)
     [ground, opaque]
+  end
+
+  MARK_COLOR = [1.0, 0.84, 0.16, 1.0].freeze  # jaune (brille aussi la nuit)
+  ZONE_FILL  = [1.0, 0.84, 0.16, 0.28].freeze
+  ZONE_EDGE  = [1.0, 0.84, 0.16, 0.85].freeze
+
+  # Mission : flèche jaune qui flotte au-dessus de l'objectif, zone de
+  # livraison peinte au sol.
+  def add_mission_marks(ground, opaque)
+    return unless @mission&.active?
+
+    bob = Math.sin(Gosu.milliseconds / 250.0) * 2.5
+    tx, ty = @mission.target
+    add_mark_arrow(opaque, tx, ty, (@mission.state == :fetch ? 26.0 : 34.0) + bob)
+    return unless @mission.state == :deliver
+
+    z = @mission.zone
+    w = @atlas.white
+    ground.flat(z.x - z.hw, z.y - z.hh, z.x + z.hw, z.y + z.hh, 0.12, w, ZONE_FILL)
+    e = 2.0 # bordure
+    [[z.x - z.hw, z.y - z.hh, z.x + z.hw, z.y - z.hh + e], [z.x - z.hw, z.y + z.hh - e, z.x + z.hw, z.y + z.hh],
+     [z.x - z.hw, z.y - z.hh, z.x - z.hw + e, z.y + z.hh], [z.x + z.hw - e, z.y - z.hh, z.x + z.hw, z.y + z.hh]]
+      .each { |x0, y0, x1, y1| ground.flat(x0, y0, x1, y1, 0.14, w, ZONE_EDGE) }
+  end
+
+  # Pyramide renversée (pointe en bas, en z), qui tourne doucement.
+  def add_mark_arrow(mesh, x, y, z)
+    w = @atlas.white
+    r = 5.0
+    h = 9.0
+    a0 = Gosu.milliseconds / 600.0
+    base = (0..3).map { |k| a = a0 + k * Math::PI / 2; [x + Math.cos(a) * r, y + Math.sin(a) * r, z + h] }
+    tip = [x, y, z]
+    4.times do |k|
+      p, q = base[k], base[(k + 1) % 4]
+      n = cross([q[0] - p[0], q[1] - p[1], 0.0], [tip[0] - p[0], tip[1] - p[1], tip[2] - p[2]])
+      n = normalize(n)
+      out = [(p[0] + q[0]) / 2 - x, (p[1] + q[1]) / 2 - y] # vers l'extérieur de la flèche
+      n = n.map(&:-@) if n[0] * out[0] + n[1] * out[1] < 0
+      mesh.quad(p, q, tip, tip, w, n, MARK_COLOR)
+    end
+    mesh.quad(base[0], base[1], base[2], base[3], w, Mesh::UP, MARK_COLOR)
   end
 
   # Fumée et flammes : petites images face à la caméra.

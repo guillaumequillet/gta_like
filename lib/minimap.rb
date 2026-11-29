@@ -22,6 +22,7 @@ class Minimap
   PLAYER = Gosu::Color.rgba(255, 255, 255, 255)
   OUTLINE = Gosu::Color.rgba(0, 0, 0, 255)
   PARKED = Gosu::Color.rgba(150, 150, 150, 255)
+  TARGET = Gosu::Color.rgba(255, 210, 40, 255)
 
   def initialize(city, font)
     @city = city
@@ -31,7 +32,9 @@ class Minimap
   end
 
   # (fx, fy, angle) : position et orientation du joueur (ou de sa voiture).
-  def draw(fx, fy, angle, cars, traffic, driving)
+  # target : [x, y] de l'objectif de mission (repère jaune), ou nil.
+  # route : itinéraire GPS (points monde), ou nil.
+  def draw(fx, fy, angle, cars, traffic, driving, target = nil, route = nil)
     x0 = MARGIN
     y0 = Config::HEIGHT - MARGIN - SIZE
     z = 20
@@ -54,6 +57,8 @@ class Minimap
       Gosu.draw_rect(mx - 2.5, my - 2.5, 5, 5, OUTLINE, z)
       Gosu.draw_rect(mx - 1.5, my - 1.5, 3, 3, col, z)
     end
+    draw_route(route.map { |p| to_map.(*p) }, x0, y0, z) if route
+    draw_target(to_map.(*target), x0, y0, z) if target
     draw_arrow(cx, cy, angle, z)
 
     # Cadre par-dessus (il masque aussi le léger débordement de la carte).
@@ -80,6 +85,33 @@ class Minimap
 
     sub = @image.subimage(sx, sy, ex - sx, ey - sy)
     sub.draw(x0 + (sx - src_x) * k, y0 + (sy - src_y) * k, z, k, k)
+  end
+
+  ROUTE = Gosu::Color.rgba(220, 90, 230, 255)
+
+  # Itinéraire GPS : trait épais (petits carrés), découpé au bord de la carte.
+  def draw_route(pts, x0, y0, z)
+    dots = []
+    pts.each_cons(2) do |(ax, ay), (bx, by)|
+      n = [(Math.hypot(bx - ax, by - ay) / 2).ceil, 1].max
+      (0..n).each do |k|
+        x = ax + (bx - ax) * k / n
+        y = ay + (by - ay) * k / n
+        dots << [x, y] if x.between?(x0 + 4, x0 + SIZE - 4) && y.between?(y0 + 4, y0 + SIZE - 4)
+      end
+    end
+    dots.each { |x, y| Gosu.draw_rect(x - 3, y - 3, 6, 6, OUTLINE, z) }
+    dots.each { |x, y| Gosu.draw_rect(x - 2, y - 2, 4, 4, ROUTE, z) }
+  end
+
+  # Repère de l'objectif ; hors de la carte, il reste collé au bord, dans sa
+  # direction.
+  def draw_target((mx, my), x0, y0, z)
+    m = 7
+    mx = mx.clamp(x0 + m, x0 + SIZE - m)
+    my = my.clamp(y0 + m, y0 + SIZE - m)
+    Gosu.draw_rect(mx - 6, my - 6, 12, 12, OUTLINE, z)
+    Gosu.draw_rect(mx - 4, my - 4, 8, 8, TARGET, z)
   end
 
   # Un cadre de largeur w autour d'une zone (4 bandes).

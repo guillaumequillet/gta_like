@@ -16,6 +16,9 @@ require_relative "gl/gl_world"
 require_relative "input"
 require_relative "day_cycle"
 require_relative "particles"
+require_relative "mission"
+require_relative "gps"
+require_relative "compass"
 
 class Game < Gosu::Window
   # Gosu utilise la position physique des touches :
@@ -32,6 +35,7 @@ class Game < Gosu::Window
   KEY_MUTE      = Gosu::KB_F4
   KEY_RESOLUTION = Gosu::KB_F6 # finesse de l'image
   KEY_TIME       = Gosu::KB_F7 # avance l'heure d'une heure (pour tester le jour / la nuit)
+  KEY_MISSION    = Gosu::KB_F2 # nouvelle mission de livraison
 
   # Vue poursuite (façon GTA 3) : distance derrière, hauteur, point visé devant.
   CHASE_CAR  = { back: 58.0, up: 30.0, ahead: 40.0, follow: 3.5 }.freeze
@@ -82,9 +86,16 @@ class Game < Gosu::Window
     @font = Gosu::Font.new(18)
     @big_font = Gosu::Font.new(32)
     @minimap = Minimap.new(city, @font)
+    @compass = Compass.new(@font)
     @show_minimap = true
     @audio = Audio.new
     @day = DayCycle.new(10.0) # la partie commence à 10 h
+    @money = 0
+    @mission = Mission.new(city)
+    @gps = Gps.new
+    @gl_world.mission = @mission
+    @mission.start(@cars, @traffic, @player)
+    @banner = nil # [texte, sous-texte, couleur, temps restant]
     @crash_cd = 0.0
     @debug = true
     @last_ms = Gosu.milliseconds
@@ -135,6 +146,7 @@ class Game < Gosu::Window
     end
     @crowd.update(dt, @player, @cars, @map, @driving.nil?, @camera)
     play_sounds(dt, car_hits)
+    update_mission(dt)
 
     update_camera(dt)
   end
@@ -160,6 +172,7 @@ class Game < Gosu::Window
     when KEY_MINIMAP, Pad::MENU then @show_minimap = !@show_minimap
     when KEY_RESOLUTION         then @camera.next_chase_pixel
     when KEY_TIME               then @day.skip(1.0)
+    when KEY_MISSION            then @mission.start(@cars, @traffic, @player)
     when KEY_MUTE
       @audio.muted = !@audio.muted
       @audio.stop_loops if @audio.muted
@@ -219,6 +232,63 @@ class Game < Gosu::Window
   private
 
   def listener = [@player.x, @player.y]
+
+  # ------------------------------------------------------------ mission
+
+  def update_mission(dt)
+    @mission.update(dt, @driving).each do |event|
+      case event
+      when :delivered
+        @money += Mission::REWARD
+        @banner = ["MISSION RÉUSSIE", "+#{Mission::REWARD} $", Gosu::Color.rgb(255, 210, 40), 4.0]
+        @audio.play_at(:mission_pass, *listener, listener)
+      when :failed
+        @banner = ["MISSION ÉCHOUÉE", "le véhicule est détruit", Gosu::Color.rgb(230, 60, 50), 4.0]
+        @audio.play_at(:mission_fail, *listener, listener)
+      when :restart
+        @mission.start(@cars, @traffic, @player)
+      end
+    end
+    @banner[3] -= dt if @banner
+    @banner = nil if @banner && @banner[3] <= 0
+  end
+
+  # Itinéraire jusqu'à l'objectif de la mission (affiché sur la minimap).
+  def gps_route
+    to = @mission.target
+    to && @gps.route(@player.x, @player.y, *to)
+  end
+
+  # Boussole en haut : direction de la caméra, et celle de l'objectif.
+  def draw_compass
+    eye = @camera.eye
+    look = @camera.target
+    heading = Gosu.angle(eye[0], eye[1], look[0], look[1])
+    to = @mission.target
+    marks = to ? [[Gosu.angle(@player.x, @player.y, *to), @mission.state == :fetch ? :car : :flag]] : []
+    @compass.draw(heading, marks)
+  end
+
+  def draw_mission
+    text = @mission.objective
+    # tout en bas : la voiture, en vue poursuite, occupe le bas du centre
+    if text
+      if (route = gps_route) # distance restante, par les rues
+        meters = (route.each_cons(2).sum { |a, b| Gosu.distance(*a, *b) } / Config::TILE * 2).round # case = 2 m
+        text = "#{text}  -  #{meters} m"
+      end
+      shadowed(@font, text, (Config::WIDTH - @font.text_width(text)) / 2, Config::HEIGHT - 32)
+    end
+    money = "#{@money} $"
+    shadowed(@big_font, money, Config::WIDTH - 20 - @big_font.text_width(money), 52)
+    return unless @banner
+
+    title, sub, color, = @banner
+    x = (Config::WIDTH - @big_font.text_width(title) * 1.5) / 2
+    @big_font.draw_text(title, x + 3, Config::HEIGHT / 3 + 3, 10, 1.5, 1.5, Gosu::Color::BLACK)
+    @big_font.draw_text(title, x, Config::HEIGHT / 3, 10, 1.5, 1.5, color)
+    shadowed(@big_font, sub, (Config::WIDTH - @big_font.text_width(sub)) / 2, Config::HEIGHT / 3 + 56)
+  end
 
   # ------------------------------------------------------------ dégâts
 
@@ -473,8 +543,10 @@ class Game < Gosu::Window
     shadowed(@big_font, @day.clock, Config::WIDTH - 20 - @big_font.text_width(@day.clock), 12)
     if @show_minimap
       @minimap.draw(@player.x, @player.y, @driving ? @driving.angle : @player.angle,
-                    @cars, @traffic, @driving)
+                    @cars, @traffic, @driving, @mission.target, gps_route)
     end
+    draw_mission
+    draw_compass
     if @driving
       text = "#{(@driving.speed.abs * KMH_PER_PX).round} km/h"
       shadowed(@big_font, text, Config::WIDTH - 20 - @big_font.text_width(text), Config::HEIGHT - 50)
@@ -491,10 +563,10 @@ class Game < Gosu::Window
       "Joueur #{@player.x.round}, #{@player.y.round}  angle #{@player.angle.round}   "       "stick droit #{Pad.right_stick_raw.map { |v| v.round(2) }.inspect} (zéro #{Pad.right_stick_rest.map { |v| v.round(2) }.inspect})  caméra tournée #{(@orbit || 0).round}°",
       "A pied : ZQSD marcher, Maj courir, E monter",
       "En voiture : Z gaz, S frein/arrière, Q/D tourner, Espace frein à main, H klaxon, E descendre",
-      "F6 : résolution   F7 : +1 heure   Tab : minimap   F3 : debug   F4 : son   F12 : capture   Echap : quitter",
+      "F6 : résolution   F7 : +1 heure   F2 : nouvelle mission   Tab : minimap   F3 : debug   F4 : son   F12 : capture   Echap : quitter",
       "Manette : stick gauche, stick droit caméra, A courir, Y monter/descendre, RT/LT gaz/frein, RB frein à main, LB klaxon"
     ]
-    lines.each_with_index { |text, i| shadowed(@font, text, 10, 10 + i * 22) }
+    lines.each_with_index { |text, i| shadowed(@font, text, 10, 52 + i * 22) } # (sous la boussole)
   end
 
   # État du véhicule : barre au-dessus de la vitesse (verte -> rouge), et
