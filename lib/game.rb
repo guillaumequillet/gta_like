@@ -15,6 +15,7 @@ require_relative "audio"
 require_relative "gl/gl_world"
 require_relative "input"
 require_relative "day_cycle"
+require_relative "particles"
 
 class Game < Gosu::Window
   # Gosu utilise la position physique des touches :
@@ -44,6 +45,8 @@ class Game < Gosu::Window
   FOOT_ELEVATION_MAX = 38.0 # à pied, pas trop plongeante : les personnages sont des images plates
 
   CRASH_GAP     = 0.08 # délai minimal entre deux sons de choc (s)
+  BLAST_RADIUS  = 70.0 # portée du souffle d'une explosion
+  WRECK_STAY    = 25.0 # secondes avant qu'une carcasse hors de vue disparaisse
 
   ENTER_MARGIN  = 12   # distance max à la carrosserie pour monter
   KMH_PER_PX    = 0.6  # conversion px/s -> km/h pour l'affichage
@@ -69,6 +72,8 @@ class Game < Gosu::Window
     @crowd = Crowd.new(city, @scenery)
     # tout le monde du jeu est dessiné en OpenGL ; Gosu ne fait plus que l'interface
     @gl_world = GLWorld.new(city, @map, @buildings, @scenery, @crowd, @player)
+    @particles = Particles.new
+    @gl_world.particles = @particles
     @traffic = Traffic.new(city, @scenery, @cars)
     @traffic.on_remove { |car| @skids.forget(car) }
 
@@ -121,6 +126,7 @@ class Game < Gosu::Window
     @traffic.update(dt, @map, @player, @crowd.peds, @camera, @driving)
     car_hits = CarCollisions.resolve_all(@cars, @map)
     @cars.each { |car| @skids.track(car) }
+    update_damage(dt, car_hits)
 
     if @driving
       @player.place(@driving.x, @driving.y, @driving.angle)
@@ -180,6 +186,7 @@ class Game < Gosu::Window
     car = nearest_car
     return unless car && car.contains?(@player.x, @player.y, ENTER_MARGIN)
     return if car.speed.abs > 40 # trop rapide pour monter dedans
+    return if car.burning? || car.wrecked?
 
     @traffic.release(car) # le conducteur s'en va
     @driving = car
@@ -190,13 +197,15 @@ class Game < Gosu::Window
   end
 
   # On sort côté conducteur (gauche), sinon à droite, sinon derrière / devant.
-  def exit_car
+  # force : éjecté (explosion), même s'il n'y a pas de place.
+  def exit_car(force: false)
     car = @driving
     side  = car.width / 2 + 8
     front = car.length / 2 + 8
     spots = [[-side, 0], [side, 0], [0, -front], [0, front]]
     spot = spots.map { |side, front| car.to_world(side, front) }
                 .find { |x, y| @player.fits?(self, x, y) }
+    spot ||= car.to_world(-side, 0) if force
     return unless spot # coincé : on reste dans la voiture
 
     @driving = nil
@@ -210,6 +219,60 @@ class Game < Gosu::Window
   private
 
   def listener = [@player.x, @player.y]
+
+  # ------------------------------------------------------------ dégâts
+
+  # Chocs -> dégâts, feu, explosions, fumée ; carcasses retirées hors de vue.
+  def update_damage(dt, car_hits)
+    car_hits.each do |_, _, j, a, b|
+      dmg = [j - 25.0, 0.0].max * 0.15
+      a.damage(dmg / a.mass)
+      b.damage(dmg / b.mass)
+    end
+    @cars.each { |c| c.damage([c.impact - 70.0, 0.0].max * 0.12) } # contre un mur
+    @cars.each do |c|
+      @traffic.release(c) if c.burning? && @traffic.driver_of(c) # le chauffeur s'enfuit
+      explode(c) if c.update_fire(dt)
+    end
+    @particles.car_effects(@cars, dt)
+    @particles.update(dt)
+    gone = @cars.select do |c|
+      c.wrecked? && c.wreck_t > WRECK_STAY && !c.equal?(@driving) && !@camera.sees?(c.x, c.y, 60)
+    end
+    gone.each { |c| @skids.forget(c) }
+    @cars.reject! { |c| gone.include?(c) }
+  end
+
+  # Explosion : boule de feu, souffle qui pousse et abîme les voitures
+  # proches (réaction en chaîne possible), piétons renversés.
+  def explode(car)
+    @particles.explosion(car.x, car.y)
+    @audio.play_at(:explosion, car.x, car.y, listener, 1.0)
+    exit_car(force: true) if car.equal?(@driving)
+    car.spin += rand(-120.0..120.0)
+    @cars.each do |o|
+      next if o.equal?(car)
+
+      dx = o.x - car.x
+      dy = o.y - car.y
+      d = Math.hypot(dx, dy)
+      next if d > BLAST_RADIUS || d < 0.1
+
+      f = 1 - d / BLAST_RADIUS
+      o.vx += dx / d * 260 * f / o.mass
+      o.vy += dy / d * 260 * f / o.mass
+      o.spin += rand(-200.0..200.0) * f
+      o.damage(60 * f)
+    end
+    @crowd.peds.each do |p|
+      next if p.down?
+
+      dx = p.x - car.x
+      dy = p.y - car.y
+      d = Math.hypot(dx, dy)
+      p.knock_down(dx / [d, 1].max * 160, dy / [d, 1].max * 160) if d < 45
+    end
+  end
 
   def walk_on_foot(dt, dx, dy)
     running = KEYS_RUN.any? { |k| Gosu.button_down?(k) } || Pad.down?(Pad::A)
@@ -415,6 +478,7 @@ class Game < Gosu::Window
     if @driving
       text = "#{(@driving.speed.abs * KMH_PER_PX).round} km/h"
       shadowed(@big_font, text, Config::WIDTH - 20 - @big_font.text_width(text), Config::HEIGHT - 50)
+      draw_damage_bar(@driving)
     elsif (car = nearest_car) && car.contains?(@player.x, @player.y, ENTER_MARGIN)
       text = "E : monter dans la voiture"
       shadowed(@font, text, (Config::WIDTH - @font.text_width(text)) / 2, Config::HEIGHT - 60)
@@ -431,6 +495,23 @@ class Game < Gosu::Window
       "Manette : stick gauche, stick droit caméra, A courir, Y monter/descendre, RT/LT gaz/frein, RB frein à main, LB klaxon"
     ]
     lines.each_with_index { |text, i| shadowed(@font, text, 10, 10 + i * 22) }
+  end
+
+  # État du véhicule : barre au-dessus de la vitesse (verte -> rouge), et
+  # alerte quand il brûle.
+  def draw_damage_bar(car)
+    w = 160
+    x = Config::WIDTH - 20 - w
+    y = Config::HEIGHT - 66
+    r = car.health_ratio
+    Gosu.draw_rect(x - 2, y - 2, w + 4, 12, Gosu::Color::BLACK, 10)
+    Gosu.draw_rect(x, y, w, 8, Gosu::Color.rgb(60, 20, 20), 10)
+    color = Gosu::Color.rgb((255 * (1 - r)).round.clamp(60, 255), (200 * r).round.clamp(40, 200), 40)
+    Gosu.draw_rect(x, y, (w * r).round, 8, color, 10)
+    return unless car.burning?
+
+    text = "Le véhicule brûle : sors vite !"
+    shadowed(@font, text, (Config::WIDTH - @font.text_width(text)) / 2, Config::HEIGHT - 90)
   end
 
   def shadowed(font, text, x, y)

@@ -14,9 +14,14 @@ class Car
   # Types de véhicules : dimensions, performances, masse (pour les chocs),
   # rayon des roues.
   TYPES = {
-    car: { width: WIDTH, length: LENGTH, max_speed: 260.0, accel: 150.0, mass: 1.0, wheel: 3.6 },
-    van: { width: 22, length: 52, max_speed: 200.0, accel: 105.0, mass: 1.8, wheel: 4.2 }
+    car: { width: WIDTH, length: LENGTH, max_speed: 260.0, accel: 150.0, mass: 1.0, wheel: 3.6, health: 100.0 },
+    van: { width: 22, length: 52, max_speed: 200.0, accel: 105.0, mass: 1.8, wheel: 4.2, health: 140.0 }
   }.freeze
+
+  # Dégâts : à 0 de santé le moteur prend feu, et la voiture explose
+  # BURN_TIME secondes plus tard. Il reste une carcasse calcinée.
+  BURN_TIME = 4.0
+  WRECK_COLOR = [52, 48, 46, 255].freeze
 
   MAX_SPEED  = 260.0 # px/s en marche avant
   MAX_REVERSE = 70.0
@@ -56,6 +61,11 @@ class Car
     @accel = spec[:accel]
     @mass = spec[:mass]
     @wheel_r = spec[:wheel]
+    @max_health = spec[:health]
+    @health = @max_health
+    @burn_t = 0.0
+    @wreck_t = 0.0
+    @wrecked = false
     # moment d'inertie d'un rectangle plein (pour les chocs)
     @inertia = @mass * (@width**2 + @length**2) / 12.0
     @x = x.to_f
@@ -74,11 +84,48 @@ class Car
   # Vitesse signée dans l'axe de la voiture (négative en marche arrière).
   def speed = @vx * fwd_x + @vy * fwd_y
 
+  # ------------------------------------------------------------ dégâts
+
+  attr_reader :health, :burn_t, :wreck_t
+
+  def health_ratio = @health / @max_health
+  def burning? = @health <= 0 && !@wrecked
+  def wrecked? = @wrecked
+
+  def damage(amount)
+    return if @wrecked || amount <= 0
+
+    @health = [@health - amount, 0.0].max
+  end
+
+  # Feu et explosion. Renvoie true à l'image où la voiture explose.
+  def update_fire(dt)
+    if @wrecked
+      @wreck_t += dt
+      return false
+    end
+    return false unless burning?
+
+    @burn_t += dt
+    return false if @burn_t < BURN_TIME
+
+    @wrecked = true
+    @color = WRECK_COLOR # carrosserie calcinée
+    true
+  end
+
   # throttle : 1 = gaz, -1 = frein / marche arrière, 0 = rien
   #            (valeurs intermédiaires : gâchettes de manette, dosage progressif)
   # steer    : -1 = gauche, 1 = droite (valeurs intermédiaires possibles)
   # brake    : freine jusqu'à l'arrêt, sans passer en marche arrière (IA)
   def update(dt, map, throttle: 0, steer: 0, handbrake: false, brake: false)
+    if @wrecked # carcasse : plus de moteur, elle glisse et s'arrête
+      throttle = 0
+      steer = 0
+      handbrake = true
+    end
+    # moteur abîmé : un peu moins de vitesse de pointe
+    top_speed = @max_speed * (0.7 + 0.3 * health_ratio)
     fx = fwd_x
     fy = fwd_y
     rx = -fy # vecteur "droite" de la voiture
@@ -92,7 +139,7 @@ class Car
       vf = approach(vf, 0, BRAKE * dt)
     elsif throttle.positive?
       t = [throttle, 1].min
-      vf = vf < 0 ? approach(vf, 0, BRAKE * dt * t) : [vf + @accel * dt * t, @max_speed].min
+      vf = vf < 0 ? approach(vf, 0, BRAKE * dt * t) : [vf + @accel * dt * t, [top_speed, vf].max].min
     elsif throttle.negative?
       t = [-throttle, 1].min
       vf = vf > 10 ? approach(vf, 0, BRAKE * dt * t) : [vf - REVERSE_ACCEL * dt * t, -MAX_REVERSE].max

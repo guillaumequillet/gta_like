@@ -454,6 +454,27 @@ module Textures
     Gosu::Image.new(c, retro: true, tileable: true)
   end
 
+  # Copie d'une image avec un trait d'1 pixel sur les bords demandés
+  # (sides : :left, :right, :top, :bottom), de la couleur donnée : contour
+  # d'un immeuble ou d'un groupe de stores, pas de chaque case.
+  Edged = Struct.new(:width, :height, :to_blob)
+
+  def edged(img, color, sides)
+    @edged ||= {}
+    @edged[[img.object_id, color, sides]] ||= begin
+      w = img.width
+      h = img.height
+      blob = img.to_blob.dup
+      px = [*color[0, 3], 255].pack("C4")
+      set = ->(x, y) { blob[(y * w + x) * 4, 4] = px }
+      h.times { |y| set.(0, y) } if sides.include?(:left)
+      h.times { |y| set.(w - 1, y) } if sides.include?(:right)
+      w.times { |x| set.(x, 0) } if sides.include?(:top)
+      w.times { |x| set.(x, h - 1) } if sides.include?(:bottom)
+      Edged.new(w, h, blob)
+    end
+  end
+
   # Bord avant du store (16 x 3) : simple bande rayée, un peu plus sombre.
   def awning_edge(color)
     c = Canvas.new(T, 3)
@@ -724,6 +745,24 @@ module Textures
     c
   end
 
+  # Bouffée de fumée ou de flamme (8 x 8) : disque irrégulier, plus clair
+  # en haut à gauche, plus sombre en bas à droite.
+  def puff(rgb, seed)
+    rng = Random.new(seed * 31)
+    c = Canvas.new(8, 8)
+    8.times do |y|
+      8.times do |x|
+        dx = x - 3.5
+        dy = y - 3.5
+        next if dx * dx + dy * dy > 13.0 + rng.rand(-3.0..2.0)
+
+        light = -(dx + dy) * 7
+        c.set(x, y, shade([*rgb, 255], light.round))
+      end
+    end
+    Gosu::Image.new(c, retro: true)
+  end
+
   # Ombre ovale douce.
   def blob_shadow(w, h)
     c = Canvas.new(w, h)
@@ -866,32 +905,49 @@ module Textures
     end
   end
 
-  # Face de cabine téléphonique (10 x 22, vue de face) : cadre rouge,
-  # bandeau "TEL", vitres à petits carreaux, soubassement plein.
-  def booth_side
-    w = 10
-    h = 22
-    c = Canvas.new(w, h)
-    red  = [184, 34, 34, 255]
-    dark = [120, 20, 20, 255]
-    glass = [150, 196, 214, 230]
-    h.times { |y| w.times { |x| c.set(x, y, red) } }
-    (1..8).each { |x| (1..3).each { |y| c.set(x, y, [236, 236, 228, 255]) } } # bandeau
-    [2, 3, 5, 6, 7].each { |x| c.set(x, 2, dark) }                         # "TEL" stylisé
-    (2..7).each do |x|
-      (5..16).each { |y| c.set(x, y, (x == 4 || x == 5) && y.even? ? red : glass) }
-    end
-    [8, 12].each { |y| (2..7).each { |x| c.set(x, y, red) } } # croisillons
-    (0...w).each { |x| c.set(x, h - 1, dark) }
-    Gosu::Image.new(c, retro: true, tileable: true)
+  # Téléphone public : boîtier métallique sur un pied, abrité par deux
+  # panneaux latéraux bleus et un petit auvent.
+  PHONE_METAL = [150, 156, 164, 255].freeze
+  PHONE_BLUE  = [44, 92, 168, 255].freeze
+
+  def payphone_parts
+    { front: payphone_front, hood: payphone_hood, roof: payphone_roof }
   end
 
-  def booth_top
-    c = Canvas.new(10, 10)
-    10.times { |y| 10.times { |x| c.set(x, y, [168, 30, 30, 255]) } }
-    (2..7).each { |i| c.set(i, 2, [206, 60, 56, 255]); c.set(2, i, [206, 60, 56, 255]) }
-    (3..6).each { |x| (3..6).each { |y| c.set(x, y, [150, 26, 26, 255]) } }
-    outline_rect(c, [100, 16, 16, 255])
+  # Face avant du boîtier (8 x 10) : plaque bleue "TEL", combiné noir
+  # raccroché à gauche, clavier, fente à pièces, petit écran.
+  def payphone_front
+    c = Canvas.new(8, 10, PHONE_METAL)
+    rect = ->(x0, y0, x1, y1, col) { (x0..x1).each { |x| (y0..y1).each { |y| c.set(x, y, col) } } }
+    rect.(0, 0, 7, 1, PHONE_BLUE)
+    [1, 3, 5, 6].each { |x| c.set(x, 0, [236, 236, 232, 255]) }  # "TEL" stylisé
+    rect.(1, 3, 2, 8, [26, 26, 30, 255])                       # combiné
+    c.set(1, 2, [26, 26, 30, 255])
+    c.set(2, 9, [60, 60, 66, 255])                             # cordon
+    rect.(4, 3, 6, 3, [120, 170, 140, 255])                    # écran
+    [[4, 5], [6, 5], [4, 7], [6, 7]].each { |x, y| c.set(x, y, [60, 62, 70, 255]) } # touches
+    c.set(5, 6, [60, 62, 70, 255])
+    c.set(6, 9, [40, 40, 46, 255])                             # fente à pièces
+    shade_rect = shade(PHONE_METAL, -30)
+    (0..7).each { |x| c.set(x, 2, shade_rect) }               # bas de la plaque
+    Gosu::Image.new(c, retro: true)
+  end
+
+  # Panneau latéral (6 x 13) : bleu, liseré clair, pictogramme de combiné.
+  def payphone_hood
+    c = Canvas.new(6, 13, PHONE_BLUE)
+    light = [236, 236, 232, 255]
+    (0..5).each { |x| c.set(x, 1, shade(PHONE_BLUE, 30)) }
+    [[1, 5], [2, 4], [3, 4], [4, 5], [1, 6], [4, 6]].each { |x, y| c.set(x, y, light) } # combiné
+    (0..5).each { |x| c.set(x, 12, shade(PHONE_BLUE, -35)) }
+    Gosu::Image.new(c, retro: true)
+  end
+
+  # Dessus de l'auvent (10 x 6).
+  def payphone_roof
+    c = Canvas.new(10, 6, shade(PHONE_BLUE, -10))
+    (1..8).each { |x| c.set(x, 1, shade(PHONE_BLUE, 20)) }
+    outline_rect(c, shade(PHONE_BLUE, -50))
     Gosu::Image.new(c, retro: true)
   end
 
@@ -984,7 +1040,7 @@ module Textures
     rect = ->(ax, ay, bx, by, col) { (ax..bx).each { |x| (ay..by).each { |y| c.set(x, y, col) } } }
     glass = [70, 100, 132, 255]
     shine = [130, 165, 195, 255]
-    dark  = shade(body, -45)
+    dark  = shade(body, -DETAIL_SHADE) # détails (portières) : plus doux que le contour
     tire  = [24, 24, 26, 255]
     box   = [230, 230, 226, 255] # caisson blanc
     frame = [206, 206, 200, 255]
@@ -1072,6 +1128,7 @@ module Textures
     rect.(10, 48, 13, 55, tire)
     (48..55).step(2) { |y| rect.(10, y, 13, y, [40, 40, 44, 255]) }
 
+    frame_zones(c, zones, body, box)
     [c, zones]
   end
 
@@ -1088,7 +1145,7 @@ module Textures
 
     glass = [70, 100, 132, 255]
     shine = [130, 165, 195, 255]
-    dark  = shade(body, -45)
+    dark  = shade(body, -DETAIL_SHADE) # détails (portières) : plus doux que le contour
     rect = ->(ax, ay, bx, by, col) { (ax..bx).each { |x| (ay..by).each { |y| c.set(x, y, col) } } }
     zones = { top: [CAR_PAD, 1, width, length] }
     ox = 28 # les panneaux commencent à droite du dessin vu de haut
@@ -1153,6 +1210,25 @@ module Textures
     rect.(ox + 9, 38, ox + 12, 45, tire)
     (38..45).step(2) { |y| rect.(ox + 9, y, ox + 12, y, [40, 40, 44, 255]) }
 
+    frame_zones(c, zones, body)
     [c, zones]
+  end
+
+  # Trait au bord des panneaux d'un véhicule, dans la teinte de la
+  # carrosserie en plus sombre (le caisson blanc d'une camionnette : gris).
+  # Pas sur le dessus (déjà détouré), les roues ni les aplats.
+  NO_FRAME = %i[top rim tread cab_plain chassis tank box_plain].freeze
+  EDGE_SHADE = 58   # contour = teinte assombrie d'autant
+  DETAIL_SHADE = 24 # traits intérieurs (portières...) : nettement plus doux
+  BOX_ZONES = %i[box_side box_back box_top].freeze
+
+  def frame_zones(c, zones, body, box = nil)
+    zones.each do |name, (x, y, w, h)|
+      next if NO_FRAME.include?(name)
+
+      col = shade(box && BOX_ZONES.include?(name) ? box : body, -EDGE_SHADE)
+      (x...x + w).each { |i| c.set(i, y, col); c.set(i, y + h - 1, col) }
+      (y...y + h).each { |j| c.set(x, j, col); c.set(x + w - 1, j, col) }
+    end
   end
 end

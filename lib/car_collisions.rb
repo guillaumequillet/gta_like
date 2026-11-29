@@ -15,7 +15,8 @@ module CarCollisions
 
   module_function
 
-  # Renvoie la liste des chocs de cette image : [[x, y, force], ...] (pour le son).
+  # Renvoie la liste des chocs de cette image : [[x, y, force, a, b], ...]
+  # (pour le son et les dégâts).
   def resolve_all(cars, map)
     big = Car::TYPES.values.map { |t| Math.hypot(t[:width], t[:length]) }.max
     reach = big # au-delà, contact impossible
@@ -25,7 +26,7 @@ module CarCollisions
         next if (a.x - b.x).abs > reach || (a.y - b.y).abs > reach
 
         j = resolve(a, b, map)
-        hits << [(a.x + b.x) / 2, (a.y + b.y) / 2, j] if j.positive?
+        hits << [(a.x + b.x) / 2, (a.y + b.y) / 2, j, a, b] if j.positive?
       end
     end
     hits

@@ -10,7 +10,7 @@ class Scenery
   # fall_t : secondes écoulées depuis l'arrachage (animation de la chute)
   Lamp  = Struct.new(:x, :y, :dx, :dy, :fallen, :fall_t) # (dx, dy) : direction de la route
   Bench = Struct.new(:x, :y, :dx, :dy)      # (dx, dy) : direction où l'on regarde
-  Booth = Struct.new(:x, :y)
+  Booth = Struct.new(:x, :y, :dx, :dy) # téléphone public ; (dx, dy) : côté de l'appareil
   # face : direction vers laquelle les feux sont tournés ; axis : :ns ou :ew
   Light = Struct.new(:x, :y, :fx, :fy, :axis, :offset, :fallen, :fall_t)
   # Panneau : (fx, fy) direction vers laquelle il est tourné ; kind : :stop,
@@ -54,8 +54,7 @@ class Scenery
     @tree_sprites = Array.new(6) { |i| Textures.tree_sprite(seed + i) }
     @round_shadow = Textures.blob_shadow(16, 16) # étirée sous chaque objet
     @bench = Textures.bench_parts
-    @booth_side = Textures.booth_side
-    @booth_top  = Textures.booth_top
+    @booth = Textures.payphone_parts
     @lamp_head = Textures.lamp_head
     @light_faces = %i[red yellow green].to_h { |s| [s, Textures.light_face(s)] }
     @light_tops = {}
@@ -75,7 +74,7 @@ class Scenery
 
   # Images du mobilier (pour le rendu OpenGL).
   def art
-    { round_shadow: @round_shadow, bench: @bench, booth_side: @booth_side, booth_top: @booth_top,
+    { round_shadow: @round_shadow, bench: @bench, booth: @booth,
       lamp_head: @lamp_head, light_faces: @light_faces, sign_plates: @sign_plates }
   end
 
@@ -168,6 +167,7 @@ class Scenery
         next unless car.contains?(ox, oy, r + reach) # touché à la prochaine image
 
         knock_down(item, car)
+        car.damage(4.0)
         car.vx *= BREAK_SLOW
         car.vy *= BREAK_SLOW
       end
@@ -238,7 +238,7 @@ class Scenery
         add_bench(*at.(11, CURB_BENCH), dx, dy) if @rng.rand < 0.35
         # limitation de vitesse, tournée vers les voitures de la voie la plus proche
         add(Sign.new(*at.(7, CURB_LAMP), dy, -dx, :limit50), POLE_R) if @rng.rand < 0.12
-        add(Booth.new(*at.(5, CURB_BOOTH)), 6.0) if @rng.rand < 0.1
+        add(Booth.new(*at.(5, CURB_BOOTH), dx, dy), 6.0) if @rng.rand < 0.1
       end
     end
   end

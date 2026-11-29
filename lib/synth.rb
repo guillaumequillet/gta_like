@@ -249,6 +249,21 @@ module Synth
     normalize(s, 0.8)
   end
 
+  # Explosion : craquement bref, puis grondement grave qui s'éteint.
+  def explosion
+    rng = Random.new(11)
+    dur = 1.6
+    n = length(dur)
+    boom = lowpass(noise(n, rng), 260)
+    crack = highpass(noise(n, rng), 1500)
+    s = Array.new(n) do |i|
+      t = i.to_f / RATE
+      rumble = Math.sin(TAU * (48 - 14 * t) * t) * Math.exp(-t * 2.5) * 0.5
+      boom[i] * Math.exp(-t * 2.2) * 3.0 + crack[i] * Math.exp(-t * 25) * 1.2 + rumble
+    end
+    normalize(s, 0.95)
+  end
+
   # Tous les sons, par nom.
   def all
     {
@@ -260,7 +275,8 @@ module Synth
       horn_short: -> { horn(false) },
       door_open: -> { door(true) },
       door_close: -> { door(false) },
-      thud: -> { thud }
+      thud: -> { thud },
+      explosion: -> { explosion }
     }
   end
 end

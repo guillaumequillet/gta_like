@@ -419,6 +419,8 @@ class GLWorld
   # À appeler dans Game#draw, avant l'interface Gosu.
   # show_player : le joueur est à pied (sinon il est dans sa voiture).
   # day : le cycle jour / nuit (lumière ambiante, ciel, lumières de la nuit).
+  attr_writer :particles # fumée et flammes (Particles)
+
   def draw(camera, cars, skids, show_player, day)
     Gosu.gl(-100) do
       setup unless @ready
@@ -456,6 +458,8 @@ class GLWorld
     spots_p = []
     spots_d = []
     if night > 0.01
+      # voitures en feu : elles éclairent autour d'elles
+      cars.select(&:burning?).first(4).each { |c| lamps.push(c.x, c.y, 12.0, 70.0) }
       @lamp_heads ||= @scenery.items.select { |it| it.is_a?(Scenery::Lamp) }
       near = @lamp_heads.reject(&:fallen).filter_map do |l|
         hx = l.x + l.dx * Scenery::ARM_LEN
@@ -464,9 +468,9 @@ class GLWorld
         [d, hx, hy] if d < 500
       end
       near.sort_by!(&:first)
-      near.first(MAX_LAMPS).each { |_, hx, hy| lamps.push(hx, hy, Scenery::POLE_H - 4, LAMP_RADIUS) }
+      near.first(MAX_LAMPS - lamps.size / 4).each { |_, hx, hy| lamps.push(hx, hy, Scenery::POLE_H - 4, LAMP_RADIUS) }
 
-      lit_cars = cars.filter_map { |c| (d = Math.hypot(c.x - cx, c.y - cy)) < 400 ? [d, c] : nil }
+      lit_cars = cars.filter_map { |c| !c.wrecked? && (d = Math.hypot(c.x - cx, c.y - cy)) < 400 ? [d, c] : nil }
       lit_cars.sort_by!(&:first)
       lit_cars.first(MAX_SPOTS).each do |_, c|
         a = c.angle * Math::PI / 180
@@ -571,6 +575,7 @@ class GLWorld
     @atlas = Atlas.new
     (@crowd.images + @player.images).each { |img| @atlas.add(img) }
     @scenery.sprite_images.each { |img| @atlas.add(img) }
+    Particles.all_images.each { |img| @atlas.add(img) }
 
     @world = WorldMesh.new(@atlas, @buildings, @scenery, @city)
     @static = {
@@ -878,7 +883,18 @@ class GLWorld
         end
       end
     end
+    add_particles(opaque, right, up)
     [ground, opaque]
+  end
+
+  # Fumée et flammes : petites images face à la caméra.
+  def add_particles(mesh, right, up)
+    return unless @particles
+
+    @particles.list.each do |p|
+      img, size = @particles.look(p)
+      mesh.sprite([p.x, p.y, p.z], size, size, right, up, @atlas.add(img))
+    end
   end
 
   # Axes de l'écran dans le monde : droite (au sol) et haut (incliné comme

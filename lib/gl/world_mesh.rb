@@ -43,17 +43,35 @@ class WorldMesh
   # ------------------------------------------------------------ bâtiments
 
   def add_building(e)
+    edge = Textures.shade(Textures::FACADE_COLORS.fetch(e.building.style), -Textures::EDGE_SHADE)
     e.walls.each do |side, walls|
       normal = Mesh::NORMALS[side]
+      # bouts de mur partagés par deux murs alignés : pas un angle de l'immeuble
+      ends = Hash.new(0)
+      walls.each { |w| ends[[w.ax, w.ay]] += 1; ends[[w.bx, w.by]] += 1 }
+      awnings = walls.select(&:awning)
       walls.each do |w|
+        top = w.floors.map(&:first).max
+        corner = []
+        corner << :left if ends[[w.ax, w.ay]] == 1
+        corner << :right if ends[[w.bx, w.by]] == 1
         w.floors.each do |floor, img, kind|
           h0 = floor * FLOOR
           h1 = h0 + FLOOR
+          # trait sur le contour de l'immeuble : angles et haut du dernier étage
+          sides = floor == top ? corner + [:top] : corner
+          img = Textures.edged(img, edge, sides) unless sides.empty?
           @opaque.quad([w.ax, w.ay, h1], [w.bx, w.by, h1], [w.bx, w.by, h0], [w.ax, w.ay, h0],
                        @atlas.add(img), normal, gray(ambient(h1)), gray(ambient(h0)))
           add_reliefs(w, normal, h1, e.building.style, kind)
         end
-        add_awning(w, normal) if w.awning
+        next unless w.awning
+
+        # stores voisins : un seul contour pour l'ensemble
+        alone = []
+        alone << :left unless awnings.any? { |o| [o.bx, o.by] == [w.ax, w.ay] }
+        alone << :right unless awnings.any? { |o| [o.ax, o.ay] == [w.bx, w.by] }
+        add_awning(w, normal, alone)
       end
     end
 
@@ -114,9 +132,12 @@ class WorldMesh
 
   # Store au-dessus d'une vitrine : toile inclinée qui sort du mur, puis
   # une bande droite qui pend au bord.
-  def add_awning(w, normal)
+  def add_awning(w, normal, alone)
     @awning_img ||= {}
     toile, edge = @awning_img[w.awning] ||= [Textures.awning(w.awning), Textures.awning_edge(w.awning)]
+    line = Textures.shade(w.awning, -Textures::EDGE_SHADE - 30) # la bande est déjà assombrie
+    toile = Textures.edged(toile, Textures.shade(w.awning, -Textures::EDGE_SHADE), alone) unless alone.empty?
+    edge = Textures.edged(edge, line, alone + [:bottom])
     nx, ny, = normal
     top = AWNING_TOP
     low = top - AWNING_DROP
@@ -237,11 +258,30 @@ class WorldMesh
     block.(-8, 8, -3.5, -2, 6, 12, back, [@white, BENCH_SIDE])
   end
 
+  PHONE_METAL = Mesh.rgba(Textures::PHONE_METAL).freeze
+  PHONE_DARK  = Mesh.rgba([96, 100, 108]).freeze
+  PHONE_BLUE  = Mesh.rgba(Textures::PHONE_BLUE).freeze
+
+  # Téléphone public : pied, boîtier (appareil du côté (dx, dy)), deux
+  # panneaux latéraux et un auvent. a : le long du trottoir, f : vers l'avant.
   def add_booth(b, sc)
-    round_shadow(b.x, b.y, 16, 16)
-    side = [@atlas.add(sc.art[:booth_side]), Mesh::WHITE]
-    sides = Mesh::NORMALS.keys.to_h { |s| [s, side] }
-    @opaque.box(b.x - 5, b.y - 5, b.x + 5, b.y + 5, 0, 22, sides, [@atlas.add(sc.art[:booth_top]), Mesh::WHITE])
+    ax, ay = b.dx.zero? ? [1, 0] : [0, 1]
+    round_shadow(b.x + b.dx, b.y + b.dy, ax.zero? ? 10 : 14, ax.zero? ? 14 : 10)
+    art = sc.art[:booth]
+    front = FACE_OF[[b.dx, b.dy]]
+    across = [FACE_OF[[ax, ay]], FACE_OF[[-ax, -ay]]]
+    plain = ->(col) { Mesh::NORMALS.keys.to_h { |k| [k, [@white, col]] } }
+    block = lambda do |a0, a1, f0, f1, z0, z1, sides, top|
+      xs = [a0, a1].product([f0, f1]).map { |a, f| b.x + ax * a + b.dx * f }
+      ys = [a0, a1].product([f0, f1]).map { |a, f| b.y + ay * a + b.dy * f }
+      @opaque.box(xs.min, ys.min, xs.max, ys.max, z0, z1, sides, top)
+    end
+    block.(-1, 1, -1.5, 0.5, 0, 9, plain.(PHONE_DARK), [@white, PHONE_DARK])                 # pied
+    box = plain.(PHONE_METAL).merge(front => [@atlas.add(art[:front]), Mesh::WHITE])
+    block.(-4, 4, -2, 1.5, 9, 19, box, [@white, PHONE_METAL])                               # boîtier
+    hood = plain.(PHONE_BLUE).merge(across.to_h { |k| [k, [@atlas.add(art[:hood]), Mesh::WHITE]] })
+    [[-5, -4], [4, 5]].each { |a0, a1| block.(a0, a1, -2, 4, 8, 21, hood, [@white, PHONE_BLUE]) } # panneaux
+    block.(-5, 5, -2, 4, 21, 22.5, plain.(PHONE_BLUE), [@atlas.add(art[:roof]), Mesh::WHITE]) # auvent
   end
 
   # Le poteau du feu est fixe (poteau carré) ; la tête (qui change de
