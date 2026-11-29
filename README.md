@@ -3,7 +3,8 @@
 Un jeu de ville ouverte façon GTA, en Ruby. Pixel-art et low poly, tout est
 généré par le code (textures, ville, sons).
 
-- Deux vues : de dessus (GTA 1/2) et poursuite (GTA 3), touche **C**
+- Vue poursuite en 3D façon GTA 3, rendu pixel art net (basse résolution agrandie)
+- Cycle jour / nuit : lampadaires, phares, fenêtres allumées, ciel étoilé
 - Ville procédurale : bâtiments en 3D, mobilier urbain, feux tricolores
 - Voitures et camionnettes à la physique arcade (dérapages, chocs)
 - Trafic qui respecte les feux, piétons qui traversent aux passages piétons
@@ -25,6 +26,7 @@ ruby main.rb
 | Accélérer / freiner | Z / S | RT / LT |
 | Frein à main | Espace | RB ou B |
 | Klaxon | H | LB |
-| Caméra | C (vue), F6 (résolution) | View, stick droit |
+| Caméra | F6 (résolution) | Stick droit |
+| Avancer l'heure (+1 h) | F7 | |
 | Minimap | Tab | Menu |
 | Debug, son, capture | F3, F4, F12 | |

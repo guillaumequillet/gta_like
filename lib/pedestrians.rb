@@ -18,12 +18,11 @@ class Pedestrian
   attr_accessor :bi, :bj, :corner, :dir, :path, :down_time
 
   # inset : "couloir" personnel sur le trottoir (distance au bord du pâté)
-  # sheet : planche du personnage debout (vue poursuite)
-  def initialize(x, y, frames, down_image, rng, inset, sheet)
+  # sheet : planche du personnage debout
+  def initialize(x, y, down_image, rng, inset, sheet)
     @sheet = sheet
     @x = x.to_f
     @y = y.to_f
-    @frames = frames
     @down_image = down_image
     @rng = rng
     @angle = rng.rand(360.0)
@@ -46,14 +45,10 @@ class Pedestrian
   # Position dans le cycle de marche : -1, 0 ou 1.
   def stride = @moving ? CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size] : 0
 
-  # Image à afficher : [image, opacité 0..1]
+  # Corps au sol : [image, opacité 0..1] (il s'efface à la fin).
   def sprite
-    if down?
-      fade = @down_time > Crowd::BODY_TIME - 2 ? ((Crowd::BODY_TIME - @down_time) / 2).clamp(0.0, 1.0) : 1.0
-      [@down_image, fade]
-    else
-      [@frames[@moving ? CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size] : 0], 1.0]
-    end
+    fade = @down_time > Crowd::BODY_TIME - 2 ? ((Crowd::BODY_TIME - @down_time) / 2).clamp(0.0, 1.0) : 1.0
+    [@down_image, fade]
   end
   def reflex? = @reflex
   def gone? = down? && @down_time > Crowd::BODY_TIME
@@ -224,7 +219,7 @@ class Crowd
   def self.shadow = @shadow ||= Textures.shadow
 
   # Toutes les images des piétons (pour l'atlas OpenGL).
-  def images = @looks.flat_map { |frames, down, sheet| frames.values + [down] + sheet.values } + [Crowd.shadow]
+  def images = @looks.flat_map { |down, sheet| [down] + sheet.values } + [Crowd.shadow]
 
   attr_reader :peds, :knocked, :hits # hits : [[x, y, vitesse]] renversés à cette image (son)
 
@@ -236,8 +231,7 @@ class Crowd
     @by = (city.height - City::ROAD) / City::PERIOD
     @looks = Array.new(14) do
       look = Textures.random_look(@rng)
-      [[-1, 0, 1].to_h { |s| [s, Textures.character(look, s)] }, Textures.character_down(look),
-       Textures.person_sheet(look)]
+      [Textures.character_down(look), Textures.person_sheet(look)]
     end
     @peds = []
     @hits = []
@@ -374,8 +368,8 @@ class Crowd
       next if Gosu.distance(x, y, player.x, player.y) < 40
       next if !@first && camera.sees?(x, y, OFFSCREEN)
 
-      frames, down, sheet = @looks.sample(random: @rng)
-      p = Pedestrian.new(x, y, frames, down, @rng, inset, sheet)
+      down, sheet = @looks.sample(random: @rng)
+      p = Pedestrian.new(x, y, down, @rng, inset, sheet)
       p.bi = bi
       p.bj = bj
       p.dir = dir

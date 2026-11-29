@@ -103,25 +103,6 @@ module GLUtil
 
   # --------------------------------------------------------------- matrices
 
-  # Matrice de la caméra verticale (colonne par colonne, pour GLSL).
-  # Même projection que l'ancien rendu 2D : un point à la hauteur h est vu à
-  #   centre + (point - centre) * D / (D - h)
-  # (cx, cy) : centre visé, d : hauteur de la caméra,
-  # hw, hh : demi-largeur / demi-hauteur visibles au sol (pixels monde).
-  def camera_matrix(cx, cy, d, hw, hh)
-    near = 1.0
-    far = d + 40.0
-    b = -2.0 / (d * (1.0 / near - 1.0 / far))
-    a = 1.0 / d - b / far
-    # lignes de la matrice (x, y, z, w du résultat)
-    rows = [
-      [1.0 / hw, 0.0, 0.0, -cx / hw],
-      [0.0, -1.0 / hh, 0.0, cy / hh],  # y du monde vers le bas = haut de l'écran inversé
-      [0.0, 0.0, -a, a * d + b],      # profondeur : plus c'est haut, plus c'est proche
-      [0.0, 0.0, -1.0 / d, 1.0]       # w = (D - h) / D : la perspective
-    ]
-    rows.transpose.flatten # colonne par colonne
-  end
 
   # Caméra "poursuite" : perspective classique, l'œil en eye regarde target.
   # Attention : notre monde a x à droite, y vers le BAS (sud) et z vers le
@@ -159,9 +140,9 @@ module GLUtil
   end
 
   # Versions réduites d'une texture (mipmaps) : au loin, le sol ne scintille
-  # plus. De près (vue de dessus), c'est toujours l'image d'origine qui sert.
-  # Filtrage anisotrope : les textures vues très en biais (le sol au loin,
-  # en vue poursuite) gardent leurs détails, au lieu de se fondre en gris
+  # plus. De près, c'est toujours l'image d'origine qui sert.
+  # Filtrage anisotrope : les textures vues très en biais (le sol au loin)
+  # gardent leurs détails, au lieu de se fondre en gris
   # (sinon les lignes de la route "apparaissent" en s'approchant).
   MAX_ANISOTROPY = 0x84FE # GL_TEXTURE_MAX_ANISOTROPY (OpenGL 4.6)
 

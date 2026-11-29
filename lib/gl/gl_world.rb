@@ -4,10 +4,9 @@ require_relative "world_mesh"
 
 # Rendu de tout le monde du jeu en OpenGL (Gosu ne dessine plus que l'interface).
 #
-# Le monde est dessiné dans une petite image (FBO) où 1 pixel = 1 pixel du
-# monde, TOUJOURS : les textures ne sont jamais déformées (pas de "grouillement").
-# Au zoom normal (x3), cette image fait ~434 x 250 et est agrandie x3 ;
-# quand on dézoome, on calcule une image plus grande qu'on agrandit moins.
+# Le monde est dessiné en perspective (caméra poursuite) dans une image basse
+# résolution (FBO, 640 x 360 par défaut), agrandie ensuite sans lissage :
+# de gros pixels nets.
 #
 # Ordre de dessin d'une image :
 #   1. sol (tuiles) puis traces de pneus
@@ -18,11 +17,10 @@ require_relative "world_mesh"
 class GLWorld
   include OpenGL
 
-  MIN_ZOOM = 1.7 # zoom le plus faible prévu (dézoom en voiture : 1,8)
-  MARGIN = 4     # pixels en plus de chaque côté : place pour le décalage sous-pixel
-  # Taille maximale de l'image basse résolution (on n'en utilise qu'une partie).
-  MAX_W = ((Config::WIDTH / MIN_ZOOM).ceil + 2 * MARGIN + 1) & ~1
-  MAX_H = ((Config::HEIGHT / MIN_ZOOM).ceil + 2 * MARGIN + 1) & ~1
+  # Taille maximale de l'image basse résolution (la plus fine ; on n'en
+  # utilise qu'une partie avec de plus gros pixels).
+  MAX_W = (Config::WIDTH / Camera::CHASE_PIXELS.min).ceil
+  MAX_H = (Config::HEIGHT / Camera::CHASE_PIXELS.min).ceil
 
   # ------------------------------------------------------------- shaders
 
@@ -45,18 +43,66 @@ class GLWorld
     in vec3 v_uv;
     in vec3 v_world;
     uniform sampler2DArray u_tex; // une couche par tuile : aucun mélange entre tuiles
-    uniform vec3 u_eye;       // position de l'œil (vue poursuite)
+    uniform vec3 u_eye;       // position de l'œil
     uniform vec2 u_fog;       // début / fin du brouillard
     uniform vec3 u_fog_color; // couleur du ciel à l'horizon
     float fog(vec3 w) { return clamp((distance(w, u_eye) - u_fog.x) / (u_fog.y - u_fog.x), 0.0, 1.0); }
-    uniform float u_near; // vue poursuite : ce qui frôle la caméra n'est pas dessiné
+    uniform float u_near; // ce qui frôle la caméra n'est pas dessiné
     void near_cut() { if (distance(v_world, u_eye) < u_near) discard; }
+    uniform vec3 u_ambient;      // lumière du jour (couleur, selon l'heure)
+    uniform float u_night;       // 0 = jour, 1 = nuit
+    uniform int u_lamp_count;
+    uniform vec4 u_lamps[24];    // lampadaires : x, y, z, rayon
+    uniform int u_spot_count;
+    uniform vec4 u_spot_pos[12]; // phares : x, y, z, portée
+    uniform vec4 u_spot_dir[12]; // phares : direction, cosinus du demi-angle
+    const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.5);
+    const vec3 HEAD_COLOR = vec3(1.0, 0.95, 0.78);
+    // Lumières de la nuit : lampadaires et phares, en paliers (pixel-art).
+    vec3 night_lights(vec3 w) {
+      if (u_night < 0.01) return vec3(0.0);
+      vec3 sum = vec3(0.0);
+      for (int i = 0; i < u_lamp_count; i++) {
+        float d = distance(w, u_lamps[i].xyz);
+        if (d < u_lamps[i].w) {
+          float f = 1.0 - d / u_lamps[i].w;
+          sum += LAMP_COLOR * (ceil(f * f * 4.0) / 4.0) * 0.9; // paliers sur l'intensité
+        }
+      }
+      for (int i = 0; i < u_spot_count; i++) {
+        vec3 d = w - u_spot_pos[i].xyz;
+        float dist = length(d);
+        if (dist < u_spot_pos[i].w && dist > 0.001) {
+          float c = dot(d / dist, u_spot_dir[i].xyz);
+          if (c > u_spot_dir[i].w) {
+            float f = (1.0 - dist / u_spot_pos[i].w) * smoothstep(u_spot_dir[i].w, u_spot_dir[i].w + 0.08, c);
+            sum += HEAD_COLOR * (ceil(f * 4.0) / 4.0) * 0.8;
+          }
+        }
+      }
+      return min(sum, vec3(1.0)) * u_night; // plafonné : jamais "fluo"
+    }
+    // Pixels qui brillent dans le noir : fenêtres allumées, vitrines, ampoules,
+    // phares (jaune chaud), feux arrière (rouge très saturé), feux tricolores.
+    bool glows(vec3 c) {
+      return (c.r > 0.9 && c.g > 0.78 && c.b > 0.45 && c.b < 0.8) ||
+             (c.r > 0.78 && c.g < 0.13 && c.b < 0.13) ||
+             (c.r > 0.95 && c.g < 0.3) ||
+             (c.r > 0.95 && c.g > 0.7 && c.b < 0.3) ||
+             (c.g > 0.95 && c.r < 0.4);
+    }
+    // base : couleur de la texture ; shaded : avec l'orientation de la face.
+    vec3 lit(vec3 base, vec3 shaded) {
+      vec3 col = shaded * u_ambient + base * night_lights(v_world);
+      if (glows(base)) col = max(col, base * mix(1.0, 1.1, u_night));
+      return col;
+    }
     out vec4 o_color;
     void main() {
       near_cut();
       vec4 c = texture(u_tex, v_uv);
       if (c.a < 0.5) discard; // pixels transparents des calques (bordures, marquages)
-      o_color = vec4(mix(c.rgb, u_fog_color, fog(v_world)), 1.0);
+      o_color = vec4(mix(lit(c.rgb, c.rgb), u_fog_color, fog(v_world)), 1.0);
     }
   GLSL
 
@@ -91,23 +137,77 @@ class GLWorld
     in vec3 v_world;
     uniform sampler2D u_tex;
     uniform int u_mode;
-    uniform vec3 u_eye;       // position de l'œil (vue poursuite)
+    uniform vec3 u_eye;       // position de l'œil
     uniform vec2 u_fog;       // début / fin du brouillard
     uniform vec3 u_fog_color; // couleur du ciel à l'horizon
     float fog(vec3 w) { return clamp((distance(w, u_eye) - u_fog.x) / (u_fog.y - u_fog.x), 0.0, 1.0); }
-    uniform float u_near; // vue poursuite : ce qui frôle la caméra n'est pas dessiné
+    uniform float u_near; // ce qui frôle la caméra n'est pas dessiné
     void near_cut() { if (distance(v_world, u_eye) < u_near) discard; }
+    uniform vec3 u_ambient;      // lumière du jour (couleur, selon l'heure)
+    uniform float u_night;       // 0 = jour, 1 = nuit
+    uniform int u_lamp_count;
+    uniform vec4 u_lamps[24];    // lampadaires : x, y, z, rayon
+    uniform int u_spot_count;
+    uniform vec4 u_spot_pos[12]; // phares : x, y, z, portée
+    uniform vec4 u_spot_dir[12]; // phares : direction, cosinus du demi-angle
+    const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.5);
+    const vec3 HEAD_COLOR = vec3(1.0, 0.95, 0.78);
+    // Lumières de la nuit : lampadaires et phares, en paliers (pixel-art).
+    vec3 night_lights(vec3 w) {
+      if (u_night < 0.01) return vec3(0.0);
+      vec3 sum = vec3(0.0);
+      for (int i = 0; i < u_lamp_count; i++) {
+        float d = distance(w, u_lamps[i].xyz);
+        if (d < u_lamps[i].w) {
+          float f = 1.0 - d / u_lamps[i].w;
+          sum += LAMP_COLOR * (ceil(f * f * 4.0) / 4.0) * 0.9; // paliers sur l'intensité
+        }
+      }
+      for (int i = 0; i < u_spot_count; i++) {
+        vec3 d = w - u_spot_pos[i].xyz;
+        float dist = length(d);
+        if (dist < u_spot_pos[i].w && dist > 0.001) {
+          float c = dot(d / dist, u_spot_dir[i].xyz);
+          if (c > u_spot_dir[i].w) {
+            float f = (1.0 - dist / u_spot_pos[i].w) * smoothstep(u_spot_dir[i].w, u_spot_dir[i].w + 0.08, c);
+            sum += HEAD_COLOR * (ceil(f * 4.0) / 4.0) * 0.8;
+          }
+        }
+      }
+      return min(sum, vec3(1.0)) * u_night; // plafonné : jamais "fluo"
+    }
+    // Pixels qui brillent dans le noir : fenêtres allumées, vitrines, ampoules,
+    // phares (jaune chaud), feux arrière (rouge très saturé), feux tricolores.
+    bool glows(vec3 c) {
+      return (c.r > 0.9 && c.g > 0.78 && c.b > 0.45 && c.b < 0.8) ||
+             (c.r > 0.78 && c.g < 0.13 && c.b < 0.13) ||
+             (c.r > 0.95 && c.g < 0.3) ||
+             (c.r > 0.95 && c.g > 0.7 && c.b < 0.3) ||
+             (c.g > 0.95 && c.r < 0.4);
+    }
+    // base : couleur de la texture ; shaded : avec l'orientation de la face.
+    vec3 lit(vec3 base, vec3 shaded) {
+      vec3 col = shaded * u_ambient + base * night_lights(v_world);
+      if (glows(base)) col = max(col, base * mix(1.0, 1.1, u_night));
+      return col;
+    }
     out vec4 o_color;
     const vec3 LIGHT = normalize(vec3(-0.5, -0.7, 0.5)); // lumière du haut-gauche
     void main() {
       if (u_mode == 0) near_cut();
       vec4 c = texture(u_tex, v_uv) * v_color;
       float f = fog(v_world);
-      if (u_mode == 1) { o_color = vec4(c.rgb, c.a * (1.0 - f)); return; }
+      if (u_mode == 1) {
+        bool shadow = max(c.r, max(c.g, c.b)) < 0.05;
+        vec3 col = shadow ? c.rgb : lit(c.rgb, c.rgb);
+        float a = shadow ? c.a * (1.0 - 0.7 * u_night) : c.a;
+        o_color = vec4(col, a * (1.0 - f));
+        return;
+      }
       if (c.a < 0.5) discard;
       // toits ~0,98, façades nord ~1, ouest ~0,98, sud ~0,67, est ~0,72
       float light = min(0.85 + 0.25 * dot(normalize(v_normal), LIGHT), 1.0);
-      o_color = vec4(mix(c.rgb * light, u_fog_color, f), 1.0);
+      o_color = vec4(mix(lit(c.rgb, c.rgb * light), u_fog_color, f), 1.0);
     }
   GLSL
 
@@ -159,22 +259,70 @@ class GLWorld
     in vec3 v_world;
     uniform sampler2D u_tex;
     uniform int u_shadow;
-    uniform vec3 u_eye;       // position de l'œil (vue poursuite)
+    uniform vec3 u_eye;       // position de l'œil
     uniform vec2 u_fog;       // début / fin du brouillard
     uniform vec3 u_fog_color; // couleur du ciel à l'horizon
     float fog(vec3 w) { return clamp((distance(w, u_eye) - u_fog.x) / (u_fog.y - u_fog.x), 0.0, 1.0); }
-    uniform float u_near; // vue poursuite : ce qui frôle la caméra n'est pas dessiné
+    uniform float u_near; // ce qui frôle la caméra n'est pas dessiné
     void near_cut() { if (distance(v_world, u_eye) < u_near) discard; }
+    uniform vec3 u_ambient;      // lumière du jour (couleur, selon l'heure)
+    uniform float u_night;       // 0 = jour, 1 = nuit
+    uniform int u_lamp_count;
+    uniform vec4 u_lamps[24];    // lampadaires : x, y, z, rayon
+    uniform int u_spot_count;
+    uniform vec4 u_spot_pos[12]; // phares : x, y, z, portée
+    uniform vec4 u_spot_dir[12]; // phares : direction, cosinus du demi-angle
+    const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.5);
+    const vec3 HEAD_COLOR = vec3(1.0, 0.95, 0.78);
+    // Lumières de la nuit : lampadaires et phares, en paliers (pixel-art).
+    vec3 night_lights(vec3 w) {
+      if (u_night < 0.01) return vec3(0.0);
+      vec3 sum = vec3(0.0);
+      for (int i = 0; i < u_lamp_count; i++) {
+        float d = distance(w, u_lamps[i].xyz);
+        if (d < u_lamps[i].w) {
+          float f = 1.0 - d / u_lamps[i].w;
+          sum += LAMP_COLOR * (ceil(f * f * 4.0) / 4.0) * 0.9; // paliers sur l'intensité
+        }
+      }
+      for (int i = 0; i < u_spot_count; i++) {
+        vec3 d = w - u_spot_pos[i].xyz;
+        float dist = length(d);
+        if (dist < u_spot_pos[i].w && dist > 0.001) {
+          float c = dot(d / dist, u_spot_dir[i].xyz);
+          if (c > u_spot_dir[i].w) {
+            float f = (1.0 - dist / u_spot_pos[i].w) * smoothstep(u_spot_dir[i].w, u_spot_dir[i].w + 0.08, c);
+            sum += HEAD_COLOR * (ceil(f * 4.0) / 4.0) * 0.8;
+          }
+        }
+      }
+      return min(sum, vec3(1.0)) * u_night; // plafonné : jamais "fluo"
+    }
+    // Pixels qui brillent dans le noir : fenêtres allumées, vitrines, ampoules,
+    // phares (jaune chaud), feux arrière (rouge très saturé), feux tricolores.
+    bool glows(vec3 c) {
+      return (c.r > 0.9 && c.g > 0.78 && c.b > 0.45 && c.b < 0.8) ||
+             (c.r > 0.78 && c.g < 0.13 && c.b < 0.13) ||
+             (c.r > 0.95 && c.g < 0.3) ||
+             (c.r > 0.95 && c.g > 0.7 && c.b < 0.3) ||
+             (c.g > 0.95 && c.r < 0.4);
+    }
+    // base : couleur de la texture ; shaded : avec l'orientation de la face.
+    vec3 lit(vec3 base, vec3 shaded) {
+      vec3 col = shaded * u_ambient + base * night_lights(v_world);
+      if (glows(base)) col = max(col, base * mix(1.0, 1.1, u_night));
+      return col;
+    }
     out vec4 o_color;
     const vec3 LIGHT = normalize(vec3(-0.45, -0.6, 0.85)); // du haut-gauche
     void main() {
       float f = fog(v_world);
-      if (u_shadow == 1) { o_color = vec4(0.0, 0.0, 0.0, 0.35 * (1.0 - f)); return; }
+      if (u_shadow == 1) { o_color = vec4(0.0, 0.0, 0.0, 0.35 * (1.0 - f) * (1.0 - 0.7 * u_night)); return; }
       near_cut();
       vec4 c = texture(u_tex, v_uv.xy / v_uv.z);
       if (c.a < 0.5) discard;
       float light = 0.5 + 0.5 * max(dot(normalize(v_normal), LIGHT), 0.0);
-      o_color = vec4(mix(c.rgb * light, u_fog_color, f), 1.0);
+      o_color = vec4(mix(lit(c.rgb, c.rgb * light), u_fog_color, f), 1.0);
     }
   GLSL
 
@@ -193,7 +341,7 @@ class GLWorld
   SKID_FS = <<~GLSL
     #version 330 core
     in vec3 v_world;
-    uniform vec3 u_eye;       // position de l'œil (vue poursuite)
+    uniform vec3 u_eye;       // position de l'œil
     uniform vec2 u_fog;       // début / fin du brouillard
     uniform vec3 u_fog_color; // couleur du ciel à l'horizon
     float fog(vec3 w) { return clamp((distance(w, u_eye) - u_fog.x) / (u_fog.y - u_fog.x), 0.0, 1.0); }
@@ -201,7 +349,7 @@ class GLWorld
     void main() { o_color = vec4(0.07, 0.07, 0.08, 0.43 * (1.0 - fog(v_world))); }
   GLSL
 
-  # Ciel (vue poursuite) : un grand cylindre centré sur l'œil, qui le suit.
+  # Ciel : un grand cylindre centré sur l'œil, qui le suit.
   SKY_VS = <<~GLSL
     #version 330 core
     layout(location = 0) in vec3 a_pos; // relatif à l'œil
@@ -219,8 +367,19 @@ class GLWorld
     #version 330 core
     in vec2 v_uv;
     uniform sampler2D u_tex;
+    uniform vec3 u_tint;  // teinte du ciel selon l'heure
+    uniform float u_night;
     out vec4 o_color;
-    void main() { o_color = texture(u_tex, v_uv); }
+    void main() {
+      vec3 c = texture(u_tex, v_uv).rgb * u_tint;
+      // étoiles : quelques pixels blancs au hasard, en haut du ciel, la nuit
+      if (u_night > 0.0 && v_uv.y < 0.7) {
+        vec2 g = floor(v_uv * vec2(1024.0, 288.0));
+        float h = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
+        if (h > 0.996) c = mix(c, vec3(1.0), u_night * (1.0 - v_uv.y / 0.7));
+      }
+      o_color = vec4(c, 1.0);
+    }
   GLSL
 
   BLIT_VS = <<~GLSL
@@ -259,9 +418,11 @@ class GLWorld
 
   # À appeler dans Game#draw, avant l'interface Gosu.
   # show_player : le joueur est à pied (sinon il est dans sa voiture).
-  def draw(camera, cars, skids, show_player)
+  # day : le cycle jour / nuit (lumière ambiante, ciel, lumières de la nuit).
+  def draw(camera, cars, skids, show_player, day)
     Gosu.gl(-100) do
       setup unless @ready
+      prepare_lights(camera, cars, day)
       render(camera, cars, skids, show_player)
     end
   end
@@ -274,21 +435,76 @@ class GLWorld
   SKY = Textures::SKY_HORIZON.map { |v| v / 255.0 }.freeze
   SKY_RADIUS = 700.0 # rayon du cylindre du ciel (avant la distance d'affichage)
   FOG_START = 0.8   # le brouillard commence à 80 % de la distance d'affichage
-  NEAR_CUT = 12.0   # vue poursuite : on ne dessine pas ce qui est à moins de 12 px de l'œil
+  NEAR_CUT = 12.0   # on ne dessine pas ce qui est à moins de 12 px de l'œil
+
+  MAX_LAMPS = 24
+  MAX_SPOTS = 12
+  LAMP_RADIUS = 62.0  # portée de la lumière d'un lampadaire
+  HEAD_RANGE = 120.0  # portée des phares
+  HEAD_CONE = 0.82    # cosinus du demi-angle du faisceau des phares
+
+  # Lumières de l'image : ambiance de l'heure, lampadaires et phares les plus
+  # proches de la caméra (les shaders n'en traitent qu'un nombre limité).
+  def prepare_lights(camera, cars, day)
+    night = day.night
+    tint = day.sky_tint
+    @sky_tint = tint
+    @fog_color = SKY.zip(tint).map { |a, b| a * b }
+    cx = camera.x
+    cy = camera.y
+    lamps = []
+    spots_p = []
+    spots_d = []
+    if night > 0.01
+      @lamp_heads ||= @scenery.items.select { |it| it.is_a?(Scenery::Lamp) }
+      near = @lamp_heads.reject(&:fallen).filter_map do |l|
+        hx = l.x + l.dx * Scenery::ARM_LEN
+        hy = l.y + l.dy * Scenery::ARM_LEN
+        d = Math.hypot(hx - cx, hy - cy)
+        [d, hx, hy] if d < 500
+      end
+      near.sort_by!(&:first)
+      near.first(MAX_LAMPS).each { |_, hx, hy| lamps.push(hx, hy, Scenery::POLE_H - 4, LAMP_RADIUS) }
+
+      lit_cars = cars.filter_map { |c| (d = Math.hypot(c.x - cx, c.y - cy)) < 400 ? [d, c] : nil }
+      lit_cars.sort_by!(&:first)
+      lit_cars.first(MAX_SPOTS).each do |_, c|
+        a = c.angle * Math::PI / 180
+        fx = Math.sin(a)
+        fy = -Math.cos(a)
+        spots_p.push(c.x + fx * c.length / 2, c.y + fy * c.length / 2, 6.0, HEAD_RANGE)
+        n = Math.sqrt(fx * fx + fy * fy + 0.12**2)
+        spots_d.push(fx / n, fy / n, -0.12 / n, HEAD_CONE)
+      end
+    end
+    @light = { ambient: day.ambient, night: night, lamps: lamps, spot_pos: spots_p, spot_dir: spots_d }
+  end
 
   # Uniformes du brouillard, communs à tous les programmes.
   def fog_uniforms(prog)
     @fog_uni ||= {}
-    @fog_uni[prog] = %w[u_eye u_fog u_fog_color u_near].map { |n| GLUtil.uniform(prog, n) }
+    @fog_uni[prog] = %w[u_eye u_fog u_fog_color u_near u_ambient u_night u_lamp_count u_lamps
+                        u_spot_count u_spot_pos u_spot_dir].map { |n| GLUtil.uniform(prog, n) }
   end
 
   def set_fog(prog)
     eye, fog = @fog_now
-    loc_eye, loc_fog, loc_color, loc_near = @fog_uni[prog]
+    loc_eye, loc_fog, loc_color, loc_near, loc_amb, loc_night, loc_lc, loc_lamps, loc_sc, loc_sp, loc_sd = @fog_uni[prog]
     glUniform3f(loc_eye, *eye)
     glUniform2f(loc_fog, *fog)
-    glUniform3f(loc_color, *SKY)
+    glUniform3f(loc_color, *@fog_color)
     glUniform1f(loc_near, @near_now) if loc_near >= 0
+    return if loc_amb.negative? # (traces de pneus : pas d'éclairage)
+
+    glUniform3f(loc_amb, *@light[:ambient])
+    glUniform1f(loc_night, @light[:night])
+    glUniform1i(loc_lc, @light[:lamps].size / 4)
+    glUniform4fv(loc_lamps, @light[:lamps].size / 4, @light[:lamps].pack("f*")) unless @light[:lamps].empty?
+    glUniform1i(loc_sc, @light[:spot_pos].size / 4)
+    return if @light[:spot_pos].empty?
+
+    glUniform4fv(loc_sp, @light[:spot_pos].size / 4, @light[:spot_pos].pack("f*"))
+    glUniform4fv(loc_sd, @light[:spot_dir].size / 4, @light[:spot_dir].pack("f*"))
   end
 
   # Création des objets OpenGL (il faut que le contexte de Gosu soit actif).
@@ -423,6 +639,8 @@ class GLWorld
     @sky_prog = GLUtil.program(SKY_VS, SKY_FS)
     @u_sky_camera = GLUtil.uniform(@sky_prog, "u_camera")
     @u_sky_eye = GLUtil.uniform(@sky_prog, "u_eye")
+    @u_sky_tint = GLUtil.uniform(@sky_prog, "u_tint")
+    @u_sky_night = GLUtil.uniform(@sky_prog, "u_night")
     canvas = Textures.sky(77)
     @sky_tex = GLUtil.texture(Textures::SKY_W, Textures::SKY_H, canvas.to_blob)
     glBindTexture(GL_TEXTURE_2D, @sky_tex)
@@ -456,6 +674,8 @@ class GLWorld
     glUseProgram(@sky_prog)
     glUniformMatrix4fv(@u_sky_camera, 1, GL_FALSE, matrix)
     glUniform3f(@u_sky_eye, *eye)
+    glUniform3f(@u_sky_tint, *@sky_tint)
+    glUniform1f(@u_sky_night, @light[:night])
     glActiveTexture(GL_TEXTURE0)
     glBindTexture(GL_TEXTURE_2D, @sky_tex)
     glBindVertexArray(@sky_vao)
@@ -492,42 +712,30 @@ class GLWorld
     viewport = GLUtil.get_int(GL_VIEWPORT)[0, 4]
     glPushAttrib(GL_ALL_ATTRIB_BITS)
 
-    # taille utile (paire, pour que les pixels tombent pile sur les texels)
-    zoom = camera.chase? ? camera.chase_pixel : camera.zoom
-    bw = ((Config::WIDTH / zoom).ceil + 2 * MARGIN + 1) & ~1
-    bh = ((Config::HEIGHT / zoom).ceil + 2 * MARGIN + 1) & ~1
+    zoom = camera.chase_pixel # taille d'un gros pixel à l'écran
+    bw = (Config::WIDTH / zoom).ceil
+    bh = (Config::HEIGHT / zoom).ceil
     glBindFramebuffer(GL_FRAMEBUFFER, @fbo)
     glViewport(0, 0, bw, bh)
     glDisable(GL_SCISSOR_TEST)
     glDisable(GL_BLEND)
     glDisable(GL_CULL_FACE)
     glDepthMask(GL_TRUE)
-    if camera.chase?
-      glClearColor(*SKY, 1.0) # le ciel
-    else
-      glClearColor(0.12, 0.12, 0.13, 1.0)
-    end
+    glClearColor(*@fog_color, 1.0) # le ciel
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
 
-    cx, cy = camera.snapped # calé sur un pixel entier du monde
-    if camera.chase?
-      # vue poursuite : perspective classique, brouillard vers l'horizon
-      matrix = GLUtil.chase_matrix(camera.eye, camera.target, Camera::CHASE_FOV, bw.to_f / bh,
-                                   2.0, Camera::VIEW_DIST + 60).pack("f*")
-      @fog_now = [camera.eye, [Camera::VIEW_DIST * FOG_START, Camera::VIEW_DIST]]
-      @near_now = NEAR_CUT
-    else
-      matrix = GLUtil.camera_matrix(cx, cy, camera.height, bw / 2.0, bh / 2.0).pack("f*")
-      @fog_now = [[cx, cy, 0.0], [1.0e6, 2.0e6]] # pas de brouillard en vue de dessus
-      @near_now = 0.0
-    end
+    # perspective classique, brouillard vers l'horizon
+    matrix = GLUtil.chase_matrix(camera.eye, camera.target, Camera::CHASE_FOV, bw.to_f / bh,
+                                 2.0, Camera::VIEW_DIST + 60).pack("f*")
+    @fog_now = [camera.eye, [Camera::VIEW_DIST * FOG_START, Camera::VIEW_DIST]]
+    @near_now = NEAR_CUT
     shown_cars = visible(cars, camera, 60)
     remove_fallen_from_static
     dyn_ground, dyn_opaque = dynamic_meshes(camera)
     add_people(dyn_ground, dyn_opaque, camera, show_player)
 
-    # 0. Le ciel, en fond (vue poursuite).
-    draw_sky(matrix, camera.eye) if camera.chase?
+    # 0. Le ciel, en fond.
+    draw_sky(matrix, camera.eye)
 
     # 1. Sol puis traces de pneus (dans l'ordre, sans profondeur).
     glDisable(GL_DEPTH_TEST)
@@ -568,20 +776,11 @@ class GLWorld
     glDisable(GL_BLEND)
     glDisable(GL_DEPTH_TEST)
 
-    # 5. On agrandit l'image dans la fenêtre (x zoom). Elle a été calculée avec
-    #    la caméra calée sur un pixel entier ; on la décale de ce qui manque
-    #    (moins d'un gros pixel) : défilement fluide.
+    # 5. On agrandit l'image dans la fenêtre (x zoom), sans lissage.
     glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo)
     glViewport(*viewport)
     glUseProgram(@blit_prog)
-    if camera.chase?
-      off_x = off_y = 0.0 # rien à compenser : la caméra n'est pas calée sur la grille
-    else
-      ex, ey = camera.screen_origin
-      off_x = (cx * zoom + ex) - Config::WIDTH / 2.0 # en pixels d'écran
-      off_y = (cy * zoom + ey) - Config::HEIGHT / 2.0
-    end
-    glUniform2f(@u_offset, off_x * 2 / Config::WIDTH, -off_y * 2 / Config::HEIGHT)
+    glUniform2f(@u_offset, 0.0, 0.0)
     glUniform2f(@u_scale, bw * zoom / Config::WIDTH, bh * zoom / Config::HEIGHT)
     glUniform2f(@u_uv, bw.to_f / MAX_W, bh.to_f / MAX_H)
     glBindTexture(GL_TEXTURE_2D, @fbo_tex)
@@ -669,18 +868,15 @@ class GLWorld
     [ground, opaque]
   end
 
-  # Piétons et joueur. Vue de dessus : images vues d'en haut, posées à plat.
-  # Vue poursuite : images debout tournées vers la caméra ; on choisit l'angle
-  # de la planche selon d'où la caméra regarde le personnage.
+  # Piétons et joueur : images debout tournées vers la caméra ; on choisit
+  # l'angle de la planche selon d'où la caméra regarde le personnage.
   def add_people(ground, opaque, camera, show_player)
     shadow_uv = @atlas.add(Crowd.shadow)
     people = visible(@crowd.peds, camera, 20).map { |p| [p, p.down?] }
     people << [@player, false] if show_player
-    if camera.chase?
-      a = camera.heading * Math::PI / 180
-      rx = Math.cos(a) # droite de l'écran, au sol
-      ry = Math.sin(a)
-    end
+    a = camera.heading * Math::PI / 180
+    rx = Math.cos(a) # droite de l'écran, au sol
+    ry = Math.sin(a)
 
     people.each do |p, down|
       if down # corps au sol : toujours à plat
@@ -689,19 +885,13 @@ class GLWorld
         next
       end
 
-      if camera.chase?
-        ground.flat_rot(p.x, p.y, 0, 14, 10, 0, shadow_uv)
-        # angle entre la direction du personnage et la caméra (0 = il nous fait face)
-        rel = (Gosu.angle(p.x, p.y, camera.eye[0], camera.eye[1]) - p.angle) % 360
-        view = ((rel + 22.5) / 45).floor % 8
-        mirror = view > 4
-        img = p.sheet[[mirror ? 8 - view : view, p.stride]]
-        opaque.billboard(p.x, p.y, img.width, img.height, rx, ry, @atlas.add(img), mirror)
-      else
-        img = p.equal?(@player) ? @player.sprite : p.sprite.first
-        ground.flat_rot(p.x + 1, p.y + 2, 0, 16, 16, 0, shadow_uv)
-        opaque.flat_rot(p.x, p.y, p.equal?(@player) ? 1.2 : 1.0, img.width, img.height, p.angle, @atlas.add(img))
-      end
+      ground.flat_rot(p.x, p.y, 0, 14, 10, 0, shadow_uv)
+      # angle entre la direction du personnage et la caméra (0 = il nous fait face)
+      rel = (Gosu.angle(p.x, p.y, camera.eye[0], camera.eye[1]) - p.angle) % 360
+      view = ((rel + 22.5) / 45).floor % 8
+      mirror = view > 4
+      img = p.sheet[[mirror ? 8 - view : view, p.stride]]
+      opaque.billboard(p.x, p.y, img.width, img.height, rx, ry, @atlas.add(img), mirror)
     end
   end
 

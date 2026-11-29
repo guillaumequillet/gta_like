@@ -88,42 +88,6 @@ module Textures
     shoes: [30, 30, 30, 255]
   }.freeze
 
-  # Personnage vu de dessus, tourné vers le HAUT (angle 0 de Gosu).
-  # step : -1, 0 ou 1 = position des jambes dans le cycle de marche.
-  def character(look, step)
-    c = Canvas.new(Config::TILE, Config::TILE)
-    cx = 7.5
-    cy = 8.0
-
-    # Pieds : dépassent devant / derrière le torse quand on marche.
-    [[5, -1], [9, 1]].each do |x, side|
-      off = (step * side * 4).round
-      2.times do |dx|
-        3.times { |dy| c.set(x + dx, 7 + off + dy, look[:pants]) }
-        c.set(x + dx, off.negative? ? 7 + off : 9 + off, look[:shoes]) if off != 0
-      end
-    end
-
-    # Bras : balancés à l'opposé des pieds.
-    [[2, 1], [12, -1]].each do |x, side|
-      off = (step * side * 2).round
-      2.times do |dx|
-        3.times { |dy| c.set(x + dx, 6 + off + dy, look[:shirt]) }
-        c.set(x + dx, off.negative? ? 6 + off : 8 + off, look[:skin]) # main
-      end
-    end
-
-    # Torse (épaules) : ellipse large.
-    fill_ellipse(c, cx, cy, 5.0, 2.6, look[:shirt])
-    # Tête : cheveux, avec un peu de peau vers l'avant (le front).
-    fill_ellipse(c, cx, cy - 0.5, 2.6, 2.6, look[:hair])
-    c.set(7, 5, look[:skin])
-    c.set(8, 5, look[:skin])
-
-    outline(c, [20, 16, 16, 255])
-    c.to_image
-  end
-
   SKINS  = [[236, 192, 160], [224, 172, 130], [198, 140, 100], [150, 100, 70], [110, 72, 50]].freeze
   HAIRS  = [[30, 24, 20], [60, 40, 28], [110, 70, 36], [196, 164, 90], [150, 150, 150], [140, 50, 30]].freeze
   SHIRTS = [[60, 110, 180], [230, 230, 220], [70, 140, 80], [230, 190, 60], [120, 70, 150],
@@ -162,7 +126,7 @@ module Textures
   PERSON_W = 12
   PERSON_H = 20
 
-  # Planche d'un personnage vu de côté (vue poursuite) :
+  # Planche d'un personnage vu de côté :
   # { [angle de vue, foulée] => image } avec
   #   angle de vue 0 = de face, 1 = trois-quarts avant, 2 = profil (tourné vers
   #   la droite de l'image), 3 = trois-quarts arrière, 4 = de dos
@@ -719,10 +683,8 @@ module Textures
   # Voiture vue de dessus, avant vers le HAUT (Canvas). Sert au capot, au
   # coffre et au toit du modèle 3D. width x length = carrosserie ; les roues
   # dépassent de 2 pixels de chaque côté. Éléments placés en proportion.
-  # top_view : dessin pour la vue de dessus (phares et feux sur le dessus,
-  # coins arrondis). Faux pour le modèle 3D : les phares sont sur les faces
-  # avant / arrière, et le dessus est une boîte aux coins droits.
-  def car_canvas(body, width, length, top_view: true)
+  # (Les phares sont sur les faces avant / arrière du modèle, pas ici.)
+  def car_canvas(body, width, length)
     pad = CAR_PAD # place pour les roues qui dépassent + le contour
     w = width + pad * 2
     h = length + 2
@@ -743,15 +705,8 @@ module Textures
       rect.(x1, wy, x1 + 2, wy + wheel - 1, tire)
     end
 
-    # Carrosserie aux coins arrondis (2 pixels).
+    # Carrosserie.
     rect.(x0, y0, x1, y0 + length - 1, body)
-    if top_view
-      corners = [[x0, y0], [x1, y0], [x0, y0 + length - 1], [x1, y0 + length - 1],
-                 [x0 + 1, y0], [x0, y0 + 1], [x1 - 1, y0], [x1, y0 + 1],
-                 [x0 + 1, y0 + length - 1], [x0, y0 + length - 2],
-                 [x1 - 1, y0 + length - 1], [x1, y0 + length - 2]]
-      corners.each { |cx, cy| c.set(cx, cy, [0, 0, 0, 0]) }
-    end
 
     # Capot : arêtes et reflet.
     mid = x0 + width / 2
@@ -776,16 +731,6 @@ module Textures
     # Rétroviseurs.
     rect.(x0 - 2, at.(0.31), x0 - 1, at.(0.33), body)
     rect.(x1 + 1, at.(0.31), x1 + 2, at.(0.33), body)
-
-    # Phares (avant) et feux (arrière).
-    if top_view
-      light = [252, 244, 190, 255]
-      red   = [200, 30, 30, 255]
-      rect.(x0 + 2, y0, x0 + 4, y0 + 1, light)
-      rect.(x1 - 4, y0, x1 - 2, y0 + 1, light)
-      rect.(x0 + 1, y0 + length - 2, x0 + 4, y0 + length - 1, red)
-      rect.(x1 - 4, y0 + length - 2, x1 - 1, y0 + length - 1, red)
-    end
 
     outline(c, [18, 18, 20, 255])
     c
@@ -904,7 +849,7 @@ module Textures
 
   def car_atlas(body, width, length)
     c = Canvas.new(CAR_ATLAS, CAR_ATLAS, [0, 0, 0, 255])
-    top = car_canvas(body, width, length, top_view: false) # phares sur les faces, pas sur le capot
+    top = car_canvas(body, width, length)
     top.rows.times { |y| top.columns.times { |x| c.set(x, y, top.get(x, y)) } }
 
     glass = [70, 100, 132, 255]

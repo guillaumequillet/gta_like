@@ -14,6 +14,7 @@ require_relative "minimap"
 require_relative "audio"
 require_relative "gl/gl_world"
 require_relative "input"
+require_relative "day_cycle"
 
 class Game < Gosu::Window
   # Gosu utilise la position physique des touches :
@@ -28,8 +29,8 @@ class Game < Gosu::Window
   KEY_MINIMAP   = Gosu::KB_TAB # (KB_M serait la touche "," sur un clavier AZERTY)
   KEY_HORN      = Gosu::KB_H   # même place en AZERTY et QWERTY
   KEY_MUTE      = Gosu::KB_F4
-  KEY_CAMERA    = Gosu::KB_C   # vue de dessus <-> vue poursuite (même place en AZERTY)
-  KEY_RESOLUTION = Gosu::KB_F6 # vue poursuite : finesse de l'image
+  KEY_RESOLUTION = Gosu::KB_F6 # finesse de l'image
+  KEY_TIME       = Gosu::KB_F7 # avance l'heure d'une heure (pour tester le jour / la nuit)
 
   # Vue poursuite (façon GTA 3) : distance derrière, hauteur, point visé devant.
   CHASE_CAR  = { back: 58.0, up: 30.0, ahead: 40.0, follow: 3.5 }.freeze
@@ -43,10 +44,6 @@ class Game < Gosu::Window
 
   CRASH_GAP     = 0.08 # délai minimal entre deux sons de choc (s)
 
-  CAMERA_FOLLOW = 8.0  # plus grand = caméra plus "collée" au joueur
-  CAMERA_LEAD   = 0.35 # en voiture, la caméra regarde devant (secondes d'avance)
-  ZOOM_OUT      = 1.2  # dézoom maximal à pleine vitesse
-  ZOOM_SPEED    = 2.0
   ENTER_MARGIN  = 12   # distance max à la carrosserie pour monter
   KMH_PER_PX    = 0.6  # conversion px/s -> km/h pour l'affichage
 
@@ -74,12 +71,14 @@ class Game < Gosu::Window
     @traffic = Traffic.new(city, @scenery, @cars)
     @traffic.on_remove { |car| @skids.forget(car) }
 
-    @camera = Camera.new(@player.x, @player.y, Config::PIXEL_SCALE)
+    @camera = Camera.new(@player.x, @player.y, @player.angle)
+    @follow = @player.angle # la caméra part de derrière le joueur
     @font = Gosu::Font.new(18)
     @big_font = Gosu::Font.new(32)
     @minimap = Minimap.new(city, @font)
     @show_minimap = true
     @audio = Audio.new
+    @day = DayCycle.new(10.0) # la partie commence à 10 h
     @crash_cd = 0.0
     @debug = true
     @last_ms = Gosu.milliseconds
@@ -96,6 +95,7 @@ class Game < Gosu::Window
     dt = [(now - @last_ms) / 1000.0, 0.05].min # plafonné si la fenêtre a gelé
     @last_ms = now
     @scenery.update(dt)
+    @day.update(dt)
 
     # Clavier / croix directionnelle, sinon stick gauche de la manette.
     dx = axis(KEYS_LEFT, KEYS_RIGHT)
@@ -141,7 +141,7 @@ class Game < Gosu::Window
 
   # Le monde seul (séparé pour pouvoir le capturer en image).
   def draw_scene
-    @gl_world.draw(@camera, @cars, @skids, @driving.nil?)
+    @gl_world.draw(@camera, @cars, @skids, @driving.nil?, @day)
   end
 
   def button_down(id)
@@ -151,8 +151,8 @@ class Game < Gosu::Window
     when Gosu::KB_F12     then screenshot
     when KEY_ENTER_CAR, Pad::Y then @driving ? exit_car : enter_car
     when KEY_MINIMAP, Pad::MENU then @show_minimap = !@show_minimap
-    when KEY_CAMERA, Pad::VIEW  then toggle_camera
     when KEY_RESOLUTION         then @camera.next_chase_pixel
+    when KEY_TIME               then @day.skip(1.0)
     when KEY_MUTE
       @audio.muted = !@audio.muted
       @audio.stop_loops if @audio.muted
@@ -210,15 +210,8 @@ class Game < Gosu::Window
 
   def listener = [@player.x, @player.y]
 
-  # Vue de dessus : ZQSD = directions de l'écran (8 directions).
-  # Vue poursuite : Q/D font tourner, Z/S avancent / reculent (comme GTA 3).
   def walk_on_foot(dt, dx, dy)
     running = KEYS_RUN.any? { |k| Gosu.button_down?(k) } || Pad.down?(Pad::A)
-    unless @camera.chase?
-      @player.update(dt, dx, dy, running, self)
-      return
-    end
-
     # Par rapport à la caméra : haut = s'éloigner d'elle, gauche = gauche de
     # l'écran. Le personnage se tourne tout seul dans le sens de la marche.
     a = @camera.heading * Math::PI / 180
@@ -236,17 +229,9 @@ class Game < Gosu::Window
     [d - 4, 8.0].max # un peu de marge devant le mur
   end
 
-  def toggle_camera
-    @camera.mode = @camera.chase? ? :top : :chase
-    @chase_back = nil # la caméra poursuite repart de sa distance normale
-    @follow = @driving ? @driving.angle : @player.angle
-    @orbit = 0.0
-    @pitch = 0.0
-  end
-
-  # Vue poursuite : derrière et au-dessus, tournée doucement dans le sens
-  # de la voiture (ou du personnage) ; un peu plus loin quand on va vite.
-  def update_chase_camera(dt)
+  # Caméra derrière et au-dessus, tournée doucement dans le sens de la
+  # voiture (ou du personnage) ; un peu plus loin quand on va vite.
+  def update_camera(dt)
     set = @driving ? CHASE_CAR : CHASE_FOOT
     @follow ||= @camera.heading
     # En voiture, la caméra se replace derrière elle. À pied, elle reste où
@@ -284,7 +269,6 @@ class Game < Gosu::Window
     @camera.target = [px + fx * ahead, py + fy * ahead, 4.0]
     @camera.x = px
     @camera.y = py
-    @camera.zoom = Config::PIXEL_SCALE.to_f
   end
 
   # Stick droit : on tourne la caméra (et on la monte / baisse) ; relâché un
@@ -385,38 +369,14 @@ class Game < Gosu::Window
     ]
   end
 
-  def update_camera(dt)
-    return update_chase_camera(dt) if @camera.chase?
-
-    tx = @player.x
-    ty = @player.y
-    speed = 0.0
-    if @driving
-      tx += @driving.vx * CAMERA_LEAD
-      ty += @driving.vy * CAMERA_LEAD
-      speed = Math.hypot(@driving.vx, @driving.vy)
-    end
-
-    t = 1 - Math.exp(-CAMERA_FOLLOW * dt)
-    @camera.x += (tx - @camera.x) * t
-    @camera.y += (ty - @camera.y) * t
-
-    # pas de dézoom en dessous de 20 px/s : à l'arrêt, zoom exact (image nette)
-    fast = ((speed - 20) / (Car::MAX_SPEED - 20)).clamp(0.0, 1.0)
-    target_zoom = Config::PIXEL_SCALE - ZOOM_OUT * fast
-    @camera.zoom += (target_zoom - @camera.zoom) * (1 - Math.exp(-ZOOM_SPEED * dt))
-    # Tout près de la cible : on s'y pose exactement (sinon le zoom bouge de
-    # quelques millièmes en permanence, ce qui fait trembler l'image).
-    @camera.zoom = target_zoom if (target_zoom - @camera.zoom).abs < 0.01
-    @camera.clamp_to(@map.pixel_width, @map.pixel_height)
-  end
-
   def axis(negative, positive)
     (positive.any? { |k| Gosu.button_down?(k) } ? 1 : 0) -
       (negative.any? { |k| Gosu.button_down?(k) } ? 1 : 0)
   end
 
   def draw_hud
+    # l'heure, en haut à droite
+    shadowed(@big_font, @day.clock, Config::WIDTH - 20 - @big_font.text_width(@day.clock), 12)
     if @show_minimap
       @minimap.draw(@player.x, @player.y, @driving ? @driving.angle : @player.angle,
                     @cars, @traffic, @driving)
@@ -432,12 +392,12 @@ class Game < Gosu::Window
 
   def draw_debug
     lines = [
-      "FPS #{Gosu.fps}   zoom x#{@camera.zoom.round(2)}   piétons #{@crowd.peds.size}   renversés #{@crowd.knocked}   voitures #{@cars.size} (IA #{@traffic.drivers.size})",
+      "FPS #{Gosu.fps}   piétons #{@crowd.peds.size}   renversés #{@crowd.knocked}   voitures #{@cars.size} (IA #{@traffic.drivers.size})",
       "Joueur #{@player.x.round}, #{@player.y.round}  angle #{@player.angle.round}   "       "stick droit #{Pad.right_stick_raw.map { |v| v.round(2) }.inspect} (zéro #{Pad.right_stick_rest.map { |v| v.round(2) }.inspect})  caméra tournée #{(@orbit || 0).round}°",
       "A pied : ZQSD marcher, Maj courir, E monter",
       "En voiture : Z gaz, S frein/arrière, Q/D tourner, Espace frein à main, H klaxon, E descendre",
-      "C : caméra   F6 : résolution (vue poursuite)   Tab : minimap   F3 : debug   F4 : son   F12 : capture   Echap : quitter",
-      "Manette : stick gauche, stick droit caméra, A courir, Y monter/descendre, RT/LT gaz/frein, RB frein à main, LB klaxon, View caméra"
+      "F6 : résolution   F7 : +1 heure   Tab : minimap   F3 : debug   F4 : son   F12 : capture   Echap : quitter",
+      "Manette : stick gauche, stick droit caméra, A courir, Y monter/descendre, RT/LT gaz/frein, RB frein à main, LB klaxon"
     ]
     lines.each_with_index { |text, i| shadowed(@font, text, 10, 10 + i * 22) }
   end

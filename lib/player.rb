@@ -18,23 +18,15 @@ class Player
     @angle = 180.0 # regarde vers le bas au départ
     @speed = 0.0
     @walk_dist = 0.0
-    @frames = { -1 => Textures.character(Textures::PLAYER_LOOK, -1),
-                0 => Textures.character(Textures::PLAYER_LOOK, 0),
-                1 => Textures.character(Textures::PLAYER_LOOK, 1) }
-    @shadow = Textures.shadow
-    @sheet = Textures.person_sheet(Textures::PLAYER_LOOK) # debout (vue poursuite)
+    @sheet = Textures.person_sheet(Textures::PLAYER_LOOK) # planche du personnage debout
   end
 
-  # Images du joueur (pour l'atlas OpenGL) et image du moment.
+  # Images du joueur (pour l'atlas OpenGL) et position dans le cycle de marche.
   attr_reader :sheet
 
-  def images = @frames.values + [@shadow] + @sheet.values
+  def images = @sheet.values
 
   def stride = @speed.zero? ? 0 : CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size]
-
-  def sprite
-    @frames[@speed.zero? ? 0 : CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size]]
-  end
 
   # Téléporte le joueur (sortie de voiture...).
   def place(x, y, angle = @angle)
