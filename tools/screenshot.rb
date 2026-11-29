@@ -1,5 +1,7 @@
 # Lance le jeu quelques images, fait une capture, puis quitte.
 # Usage : ruby tools/screenshot.rb [chemin.png]
+# (la capture est lue à la fin d'un dessin, puis enregistrée à l'image
+# suivante : on attend qu'elle soit écrite avant de fermer)
 require_relative "../lib/game"
 
 class ScreenshotGame < Game
@@ -12,9 +14,10 @@ class ScreenshotGame < Game
   def update
     super
     @frames += 1
-    return unless @frames == 10
+    screenshot(@path) if @frames == 10
+    return unless @frames > 10 && !screenshot_pending?
 
-    puts "Capture : #{screenshot(@path)}"
+    puts "Capture : #{@path}"
     close!
   end
 end
