@@ -1,4 +1,5 @@
 require_relative "textures"
+require_relative "geom"
 
 # Véhicule (voiture ou camionnette) à la physique "arcade" : inertie,
 # adhérence latérale, frein à main.
@@ -23,7 +24,6 @@ class Car
   BURN_TIME = 4.0
   WRECK_COLOR = [52, 48, 46, 255].freeze
 
-  MAX_SPEED  = 260.0 # px/s en marche avant
   MAX_REVERSE = 70.0
   BRAKE      = 320.0
   REVERSE_ACCEL = 90.0
@@ -82,7 +82,13 @@ class Car
   end
 
   # Vitesse signée dans l'axe de la voiture (négative en marche arrière).
-  def speed = @vx * fwd_x + @vy * fwd_y
+  def speed
+    fx, fy = forward
+    @vx * fx + @vy * fy
+  end
+
+  # Direction de l'avant (vecteur unitaire au sol).
+  def forward = Geom.forward(@angle)
 
   # ------------------------------------------------------------ dégâts
 
@@ -126,8 +132,7 @@ class Car
     end
     # moteur abîmé : un peu moins de vitesse de pointe
     top_speed = @max_speed * (0.7 + 0.3 * health_ratio)
-    fx = fwd_x
-    fy = fwd_y
+    fx, fy = forward
     rx = -fy # vecteur "droite" de la voiture
     ry = fx
     vf = @vx * fx + @vy * fy
@@ -196,7 +201,10 @@ class Car
   end
 
   # Axes de la voiture (vecteurs unitaires) : avant et droite.
-  def axes = [[fwd_x, fwd_y], [-fwd_y, fwd_x]]
+  def axes
+    fx, fy = forward
+    [[fx, fy], [-fy, fx]]
+  end
 
   # Position des roues : [arrière gauche, arrière droite, avant gauche, avant droite].
   def wheels
@@ -222,19 +230,18 @@ class Car
 
   # Repère de la voiture : side > 0 vers sa droite, front > 0 vers son avant.
   def to_world(side, front)
-    [@x - fwd_y * side + fwd_x * front, @y + fwd_x * side + fwd_y * front]
+    fx, fy = forward
+    [@x - fy * side + fx * front, @y + fx * side + fy * front]
   end
 
   def to_local(px, py)
     dx = px - @x
     dy = py - @y
-    [dx * -fwd_y + dy * fwd_x, dx * fwd_x + dy * fwd_y]
+    fx, fy = forward
+    [dx * -fy + dy * fx, dx * fx + dy * fy]
   end
 
   private
-
-  def fwd_x = Math.sin(@angle * Math::PI / 180)
-  def fwd_y = -Math.cos(@angle * Math::PI / 180)
 
   # Déplacement axe par axe : on rebondit sur l'axe bloqué seulement.
   def move(dt, map)
@@ -258,8 +265,7 @@ class Car
   PROBES = [-1, 0, 1].product([-1, 0, 1]).reject { |a, b| a.zero? && b.zero? }.freeze
 
   def collides?(map, cx, cy)
-    fx = Math.sin(@angle * Math::PI / 180)
-    fy = -Math.cos(@angle * Math::PI / 180)
+    fx, fy = forward
     hw = @width / 2.0
     hl = @length / 2.0
     hit = PROBES.any? do |sx, sl|

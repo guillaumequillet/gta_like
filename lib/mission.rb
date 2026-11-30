@@ -1,4 +1,3 @@
-require_relative "config"
 require_relative "city"
 require_relative "car"
 require_relative "textures"
@@ -31,7 +30,7 @@ class Mission
 
   # Nouvelle mission : un véhicule garé loin du joueur, une zone loin du véhicule.
   def start(cars, traffic, player)
-    finish_cleanup(traffic)
+    traffic.unkeep(@car) if @car # l'ancienne voiture peut disparaître
     spots = parking_spots
     far = spots.select { |x, y, _| Gosu.distance(x, y, player.x, player.y).between?(350, 900) }
     x, y, angle = (far.empty? ? spots : far).sample(random: @rng)
@@ -94,11 +93,7 @@ class Mission
 
   # La voiture entière dans la zone (ses 4 coins), presque à l'arrêt.
   def parked_in_zone?
-    return false if @car.speed.abs > STOP_SPEED
-
-    hw = @car.width / 2.0
-    hl = @car.length / 2.0
-    [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]].all? { |a, b| @zone.contains?(*@car.to_world(a, b)) }
+    @car.speed.abs <= STOP_SPEED && @car.corners.all? { |x, y| @zone.contains?(x, y) }
   end
 
   private
@@ -116,19 +111,15 @@ class Mission
     @events
   end
 
-  def finish_cleanup(traffic)
-    traffic.unkeep(@car) if @car
-  end
-
   # Places le long des routes verticales, au milieu de chaque tronçon entre
   # deux carrefours, voie de droite dans les deux sens : [x, y, angle].
   def parking_spots
     t = Config::TILE
     lane = City::ROAD * t / 4.0
     spots = []
-    (0..Config::BLOCKS_X).each do |bx|
-      cx = (bx * City::PERIOD + City::ROAD / 2.0) * t
-      Config::BLOCKS_Y.times do |by|
+    (0..@city.blocks_x).each do |kx|
+      cx, = @city.intersection_center(kx, 0) # milieu de la route verticale
+      @city.blocks_y.times do |by|
         y = (by * City::PERIOD + City::ROAD + City::BLOCK / 2.0) * t
         spots << [cx + lane, y, 0]   # voie montante
         spots << [cx - lane, y, 180] # voie descendante

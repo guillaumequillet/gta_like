@@ -1,4 +1,5 @@
 require_relative "../textures"
+require_relative "../geom"
 
 # Modèle 3D "low poly" d'une voiture : ~110 triangles.
 #   - caisse : une boîte (dessus, 2 flancs, avant, arrière)       10 triangles
@@ -36,7 +37,7 @@ module CarModel
     # Un quadrilatère : p0 p1 en haut de la texture, p2 p3 en bas.
     quad = lambda do |p0, p1, p2, p3, rect, normal|
       u0, v0, u1, v1 = rect
-      n = normalize(normal)
+      n = Geom.normalize(normal)
       [[p0, u0, v0], [p1, u1, v0], [p2, u1, v1], [p0, u0, v0], [p2, u1, v1], [p3, u0, v1]].each do |p, u, t|
         v.push(*p, u, t, 1.0, *n, *BODY)
       end
@@ -70,7 +71,7 @@ module CarModel
     # les bords inclinés (montants en tôle), sans pli le long de la diagonale.
     trapezoid = lambda do |pts, zone, normal|
       u0, v0, u1, v1 = uv.(zone)
-      n = normalize(normal)
+      n = Geom.normalize(normal)
       top = Math.sqrt(pts[0].zip(pts[1]).sum { |a, b| (a - b)**2 })
       bottom = Math.sqrt(pts[3].zip(pts[2]).sum { |a, b| (a - b)**2 })
       tex = [[u0, v0, top], [u1, v0, top], [u1, v1, bottom], [u0, v1, bottom]]
@@ -161,7 +162,7 @@ module CarModel
     push = ->(p, u, t, n) { v.push(*p, u, t, 1.0, *n, *BODY) }
     quad = lambda do |p0, p1, p2, p3, rect, normal|
       u0, v0, u1, v1 = rect
-      n = normalize(normal)
+      n = Geom.normalize(normal)
       [[p0, u0, v0], [p1, u1, v0], [p2, u1, v1], [p0, u0, v0], [p2, u1, v1], [p3, u0, v1]].each do |p, u, t|
         push.(p, u, t, n)
       end
@@ -201,7 +202,7 @@ module CarModel
     tex = ->(y, z) { [u0 + (u1 - u0) * (VL - y) / (VL - CAB_BACK), v0 + (v1 - v0) * (21.0 - z) / 18.0] }
     [CAB_W, -CAB_W].each do |x|
       pts = CAB_PROFILE.map { |y, z| [x, y, z] }
-      n = normalize([x.positive? ? 1 : -1, 0, 0])
+      n = Geom.normalize([x.positive? ? 1 : -1, 0, 0])
       (1...pts.size - 1).each do |k| # éventail de triangles
         [pts[0], pts[k], pts[k + 1]].each { |p| push.(p, *tex.(p[1], p[2]), n) }
       end
@@ -222,10 +223,5 @@ module CarModel
       [VAN_WHEEL_Y, -VAN_WHEEL_Y].each { |wy| wheel(v, s, wy, uv.(:tread), uv.(:rim), CAB_W, r) }
     end
     v
-  end
-
-  def normalize(n)
-    len = Math.sqrt(n.sum { |c| c * c })
-    n.map { |c| c / len }
   end
 end

@@ -82,3 +82,56 @@ module Pad
 
   def down?(*buttons) = buttons.any? { |b| Gosu.button_down?(b) }
 end
+
+# Les commandes du jeu : clavier (AZERTY) et manette.
+# Gosu utilise la position physique des touches : KB_W/A/S/D correspondent
+# à Z/Q/S/D sur un clavier AZERTY.
+module Controls
+  UP    = [Gosu::KB_W, Gosu::KB_UP, Gosu::GP_DPAD_UP].freeze
+  DOWN  = [Gosu::KB_S, Gosu::KB_DOWN, Gosu::GP_DPAD_DOWN].freeze
+  LEFT  = [Gosu::KB_A, Gosu::KB_LEFT, Gosu::GP_DPAD_LEFT].freeze
+  RIGHT = [Gosu::KB_D, Gosu::KB_RIGHT, Gosu::GP_DPAD_RIGHT].freeze
+
+  # Touches ponctuelles -> action (voir Game#button_down).
+  # (KB_M serait la touche "," en AZERTY : on préfère Tab, H, E, F...)
+  ACTIONS = {
+    Gosu::KB_ESCAPE => :quit,
+    Gosu::KB_E => :car_door, Pad::Y => :car_door,
+    Gosu::KB_TAB => :minimap, Pad::MENU => :minimap,
+    Gosu::KB_F2 => :new_mission,
+    Gosu::KB_F3 => :debug,
+    Gosu::KB_F4 => :mute,
+    Gosu::KB_F6 => :resolution,  # finesse de l'image
+    Gosu::KB_F7 => :next_hour,   # pour tester le jour / la nuit
+    Gosu::KB_F12 => :screenshot
+  }.freeze
+
+  module_function
+
+  def held?(keys) = keys.any? { |k| Gosu.button_down?(k) }
+
+  # Direction voulue [dx, dy] (-1..1) : clavier / croix, sinon stick gauche.
+  def move
+    sx, sy = Pad.left_stick
+    dx = arrows_x
+    dy = arrows_y
+    [dx.zero? ? sx : dx, dy.zero? ? sy : dy]
+  end
+
+  # En voiture : 1 = gaz, -1 = frein / marche arrière. Z / S, sinon les
+  # gâchettes (droite = gaz, gauche = frein), dosables.
+  def throttle
+    dy = arrows_y
+    dy.zero? ? Pad.right_trigger - Pad.left_trigger : -dy
+  end
+
+  def handbrake? = Gosu.button_down?(Gosu::KB_SPACE) || Pad.down?(Pad::RB, Pad::B)
+  def run? = held?([Gosu::KB_LEFT_SHIFT, Gosu::KB_RIGHT_SHIFT]) || Pad.down?(Pad::A)
+  def horn? = Gosu.button_down?(Gosu::KB_H) || Pad.down?(Pad::LB, Pad::L3)
+
+  # Stick droit : tourner / incliner la caméra.
+  def camera_stick = Pad.right_stick
+
+  def arrows_x = (held?(RIGHT) ? 1 : 0) - (held?(LEFT) ? 1 : 0)
+  def arrows_y = (held?(DOWN) ? 1 : 0) - (held?(UP) ? 1 : 0)
+end

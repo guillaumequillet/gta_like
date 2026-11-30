@@ -17,6 +17,7 @@ class Audio
   ENGINE_VOLUME = 0.3 # moteur volontairement discret (en attendant de vrais enregistrements)
   HEARING   = 650.0 # distance (px monde) au-delà de laquelle on n'entend plus
   PAN_RANGE = 350.0
+  CRASH_GAP = 0.08 # délai minimal entre deux sons de choc (s)
 
   # Boîte de vitesses fictive (px/s) : le régime remonte à chaque rapport.
   GEARS = [0, 50, 100, 155, 210, 275].freeze
@@ -31,6 +32,7 @@ class Audio
     @rpm = 0.2
     @muted = false
     @delayed = [] # [délai restant, nom, x, y, volume]
+    @crash_cd = 0.0
   end
 
   # À chaque image.
@@ -60,6 +62,19 @@ class Audio
 
   def play_later(delay, name, x, y, volume = 1.0)
     @delayed << [delay, name, x, y, volume]
+  end
+
+  # Le choc le plus fort de l'image : entre voitures (hits : [[x, y, force]])
+  # ou contre un mur (vitesse d'impact de chaque voiture).
+  def play_crashes(dt, hits, cars, listener)
+    @crash_cd -= dt
+    crashes = hits.map { |x, y, j| [x, y, j / 80.0] }
+    cars.each { |c| crashes << [c.x, c.y, c.impact / 200.0] if c.impact > 40 }
+    x, y, force = crashes.max_by(&:last)
+    return unless force && force > 0.1 && @crash_cd <= 0
+
+    play_at(force > 0.55 ? :crash : :crash_light, x, y, listener, force.clamp(0.3, 1.0))
+    @crash_cd = CRASH_GAP
   end
 
   # Coupe toutes les boucles (ex. : sourdine).
@@ -163,16 +178,18 @@ class Audio
 
   def load_all
     FileUtils.mkdir_p(CACHE)
-    @custom = []
-    Synth.all.to_h do |name, make|
-      custom = %w[wav ogg].map { |ext| File.join(ASSETS, "#{name}.#{ext}") }.find { |f| File.exist?(f) }
-      @custom << name if custom
-      path = custom || File.join(CACHE, "#{name}_v#{VERSION}.wav")
+    samples = Synth.all.to_h do |name, make|
+      path = custom_file(name) || File.join(CACHE, "#{name}_v#{VERSION}.wav")
       Synth.write_wav(path, make.call) unless File.exist?(path)
       [name, Gosu::Sample.new(path)]
-    end.tap do |samples|
-      custom_engine = %w[wav ogg].map { |ext| File.join(ASSETS, "engine.#{ext}") }.find { |f| File.exist?(f) }
-      samples[:engine] = Gosu::Sample.new(custom_engine) if custom_engine
     end
+    engine = custom_file(:engine) # remplace les boucles de moteur générées
+    samples[:engine] = Gosu::Sample.new(engine) if engine
+    samples
+  end
+
+  # assets/sounds/<nom>.wav ou .ogg, s'il existe.
+  def custom_file(name)
+    %w[wav ogg].map { |ext| File.join(ASSETS, "#{name}.#{ext}") }.find { |f| File.exist?(f) }
   end
 end

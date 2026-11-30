@@ -30,3 +30,25 @@ ruby main.rb
 | Avancer l'heure (+1 h) | F7 | |
 | Minimap | Tab | Menu |
 | Debug, son, capture | F3, F4, F12 | |
+
+## Organisation du code
+
+| | |
+|---|---|
+| `lib/game.rb` | la fenêtre : crée le monde, boucle de jeu, voitures du joueur, dégâts, mission |
+| `lib/city.rb`, `tilemap.rb`, `buildings.rb`, `scenery.rb` | plan de la ville, sol et collisions, immeubles, mobilier et feux |
+| `lib/car.rb`, `car_collisions.rb`, `traffic.rb` | physique des véhicules, chocs, circulation automatique |
+| `lib/player.rb`, `pedestrians.rb`, `walker.rb` | le joueur à pied, les piétons, leur marche commune |
+| `lib/camera.rb` | caméra poursuite (orbite au stick droit, contournement des murs) |
+| `lib/input.rb` | manette (`Pad`) et commandes du jeu (`Controls`) |
+| `lib/hud.rb`, `minimap.rb`, `compass.rb`, `gps.rb` | interface |
+| `lib/audio.rb`, `synth.rb` | sons (générés, ou remplacés par `assets/sounds/`) |
+| `lib/textures/` | toutes les images, dessinées pixel par pixel, par thème |
+| `lib/gl/` | rendu OpenGL : `gl_world.rb` (ordre de dessin), `shaders.rb`, géométrie fixe (`world_mesh.rb`) et de chaque image (`dynamic_scene.rb`), ciel, voitures, traces, lumières |
+
+## Outils
+
+- `ruby tools/screenshot.rb [fichier.png]` : une capture du jeu au démarrage.
+- `ruby tools/scenes.rb <dossier>` : capture 5 scènes reproductibles (jour, nuit,
+  conduite, marche) ; `ruby tools/scenes.rb <dossier_a> <dossier_b>` compare deux
+  séries pixel par pixel, pour vérifier qu'une modification ne change pas l'image.

@@ -1,3 +1,5 @@
+require_relative "../geom"
+
 # Assemble des triangles pour OpenGL.
 # Chaque sommet : position (x, y, z), texture (u, v), normale (nx, ny, nz),
 # couleur (r, g, b, a) qui multiplie la texture -> 12 nombres.
@@ -9,6 +11,14 @@ class Mesh
   UP = [0.0, 0.0, 1.0].freeze
   NORMALS = { north: [0.0, -1.0, 0.0], south: [0.0, 1.0, 0.0],
               west: [-1.0, 0.0, 0.0], east: [1.0, 0.0, 0.0] }.freeze
+  # Direction au sol (dx, dy) -> côté d'une boîte.
+  FACE_OF = { [0, -1] => :north, [0, 1] => :south, [-1, 0] => :west, [1, 0] => :east }.freeze
+
+  # Les 4 côtés d'une boîte avec la même apparence (pour Mesh#box).
+  def self.sides(uv, color) = NORMALS.keys.to_h { |k| [k, [uv, color]] }
+
+  # Couleur [r, g, b(, a)] 0..255 -> [r, g, b, a] 0..1
+  def self.rgba(c) = [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, (c[3] || 255) / 255.0]
 
   attr_reader :data
 
@@ -37,10 +47,8 @@ class Mesh
   # Rectangle horizontal tourné (angle Gosu en degrés : 0 = haut de l'image
   # vers le nord), centré en (x, y), de taille w x h.
   def flat_rot(x, y, z, w, h, angle, uv, color = WHITE)
-    a = angle * Math::PI / 180
-    fx = Math.sin(a)  # "haut" de l'image
-    fy = -Math.cos(a)
-    rx = -fy          # "droite" de l'image
+    fx, fy = Geom.forward(angle) # "haut" de l'image
+    rx = -fy                     # "droite" de l'image
     ry = fx
     hw = w / 2.0
     hh = h / 2.0
@@ -113,14 +121,5 @@ class Mesh
     # bout du poteau (du côté de length)
     tip = ->(s, u) { (0..2).map { |i| base[i] + axis[i] * length + side[i] * s * half + up[i] * u * half } }
     quad(tip.(-1, -1), tip.(1, -1), tip.(1, 1), tip.(-1, 1), uv, axis, color)
-  end
-
-  # Couleur Gosu ou [r, g, b(, a)] 0..255 -> [r, g, b, a] 0..1
-  def self.rgba(c, alpha = nil)
-    if c.is_a?(Gosu::Color)
-      [c.red / 255.0, c.green / 255.0, c.blue / 255.0, (alpha || c.alpha) / 255.0]
-    else
-      [c[0] / 255.0, c[1] / 255.0, c[2] / 255.0, (alpha || c[3] || 255) / 255.0]
-    end
   end
 end

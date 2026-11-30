@@ -15,7 +15,6 @@ class WorldMesh
   POLE_DARK = Mesh.rgba([50, 52, 56]).freeze
   PLATE_GAP = 0.06 # demi-écart entre les deux faces d'une plaque (le moins possible)
   BACK_POLE = PLATE_GAP + 0.85 # poteau des panneaux collé derrière la plaque
-  TRUNK = Mesh.rgba([92, 66, 42]).freeze
 
   # ranges : objet -> { opaque: [premier sommet, nombre], ground: [...] }
   attr_reader :opaque, :ground_alpha, :roof_alpha, :ranges
@@ -82,9 +81,8 @@ class WorldMesh
 
     e.props.each do |p|
       base = e.height
-      color = Mesh.rgba(p.colors[:north][0])
-      sides = Mesh::NORMALS.keys.to_h { |s| [s, [@white, color]] }
-      @opaque.box(p.x0, p.y0, p.x1, p.y1, base, base + p.h, sides, [@atlas.add(p.top), Mesh::WHITE])
+      color = Mesh.rgba(p.color)
+      @opaque.box(p.x0, p.y0, p.x1, p.y1, base, base + p.h, Mesh.sides(@white, color), [@atlas.add(p.top), Mesh::WHITE])
       # ombre ronde sur le toit, juste sous l'équipement (qui la dépasse un peu)
       @roof_alpha.flat(p.x0 - 3, p.y0 - 3, p.x1 + 3, p.y1 + 3, base + 0.05, @round)
     end
@@ -201,9 +199,9 @@ class WorldMesh
     round_shadow(t.x, t.y, 20 * s, 20 * s)
   end
 
-  # Boîte centrée en (x, y), demi-tailles (hx, hy), même apparence sur les 4 côtés.
-  def cube(x, y, hx, hy, z0, z1, side, top)
-    @opaque.box(x - hx, y - hy, x + hx, y + hy, z0, z1, Mesh::NORMALS.keys.to_h { |k| [k, side] }, top)
+  # Boîte centrée en (x, y), demi-tailles (hx, hy), d'une seule couleur.
+  def cube(x, y, hx, hy, z0, z1, color)
+    @opaque.box(x - hx, y - hy, x + hx, y + hy, z0, z1, Mesh.sides(@white, color), [@white, color])
   end
 
   BULB = Mesh.rgba([250, 236, 170]).freeze
@@ -216,24 +214,20 @@ class WorldMesh
     y = l.y
     round_shadow(x, y, 7, 7)
     h = Scenery::POLE_H
-    pole = [@white, POLE]
-    cube(x, y, 1.0, 1.0, 0, h, pole, pole)
+    cube(x, y, 1.0, 1.0, 0, h, POLE)
     hx = x + l.dx * Scenery::ARM_LEN
     hy = y + l.dy * Scenery::ARM_LEN
-    arm = [@white, POLE_DARK]
     @opaque.box([x, hx].min - 0.8, [y, hy].min - 0.8, [x, hx].max + 0.8, [y, hy].max + 0.8,
-                h - 1.6, h, Mesh::NORMALS.keys.to_h { |k| [k, arm] }, arm)
+                h - 1.6, h, Mesh.sides(@white, POLE_DARK), [@white, POLE_DARK])
     # tête : 6 de long dans le sens de la route, 4 de large
     ax = l.dx.zero? ? 2.0 : 3.0
     ay = l.dx.zero? ? 3.0 : 2.0
-    sides = Mesh::NORMALS.keys.to_h { |k| [k, [@white, HEAD]] }
-    sides[{ [0, -1] => :north, [0, 1] => :south, [-1, 0] => :west, [1, 0] => :east }[[l.dx, l.dy]]] = [@white, BULB]
+    sides = Mesh.sides(@white, HEAD).merge(Mesh::FACE_OF[[l.dx, l.dy]] => [@white, BULB])
     @opaque.box(hx - ax, hy - ay, hx + ax, hy + ay, h - 2.5, h + 0.5, sides, [@white, HEAD])
   end
 
   BENCH_SIDE = Mesh.rgba([128, 86, 50]).freeze
   BENCH_LEG = Mesh.rgba([50, 52, 58]).freeze
-  FACE_OF = { [0, -1] => :north, [0, 1] => :south, [-1, 0] => :west, [1, 0] => :east }.freeze
 
   # Banc "carré" : une assise, un dossier et deux pieds, en pavés simples ;
   # les planches sont dessinées sur le dessus de l'assise et le devant du
@@ -242,19 +236,19 @@ class WorldMesh
     ax, ay = b.dx.zero? ? [1, 0] : [0, 1]
     round_shadow(b.x, b.y, ax.zero? ? 12 : 20, ax.zero? ? 20 : 12)
     parts = sc.art[:bench]
-    plain = Mesh::NORMALS.keys.to_h { |k| [k, [@white, BENCH_SIDE]] }
+    plain = Mesh.sides(@white, BENCH_SIDE)
     block = lambda do |a0, a1, d0, d1, z0, z1, sides, top|
       xs = [a0, a1].product([d0, d1]).map { |a, d| b.x + ax * a + b.dx * d }
       ys = [a0, a1].product([d0, d1]).map { |a, d| b.y + ay * a + b.dy * d }
       @opaque.box(xs.min, ys.min, xs.max, ys.max, z0, z1, sides, top)
     end
     # pieds
-    legs = Mesh::NORMALS.keys.to_h { |k| [k, [@white, BENCH_LEG]] }
+    legs = Mesh.sides(@white, BENCH_LEG)
     [-6.5, 5.5].each { |a| block.(a, a + 1, -3, 2, 0, 4, legs, [@white, BENCH_LEG]) }
     # assise : planches dessus
     block.(-8, 8, -2.5, 2.5, 4, 6, plain, [@atlas.add(parts[:seat]), Mesh::WHITE])
     # dossier : planches devant
-    back = plain.merge(FACE_OF[[b.dx, b.dy]] => [@atlas.add(parts[:back]), Mesh::WHITE])
+    back = plain.merge(Mesh::FACE_OF[[b.dx, b.dy]] => [@atlas.add(parts[:back]), Mesh::WHITE])
     block.(-8, 8, -3.5, -2, 6, 12, back, [@white, BENCH_SIDE])
   end
 
@@ -268,9 +262,9 @@ class WorldMesh
     ax, ay = b.dx.zero? ? [1, 0] : [0, 1]
     round_shadow(b.x + b.dx, b.y + b.dy, ax.zero? ? 10 : 14, ax.zero? ? 14 : 10)
     art = sc.art[:booth]
-    front = FACE_OF[[b.dx, b.dy]]
-    across = [FACE_OF[[ax, ay]], FACE_OF[[-ax, -ay]]]
-    plain = ->(col) { Mesh::NORMALS.keys.to_h { |k| [k, [@white, col]] } }
+    front = Mesh::FACE_OF[[b.dx, b.dy]]
+    across = [Mesh::FACE_OF[[ax, ay]], Mesh::FACE_OF[[-ax, -ay]]]
+    plain = ->(col) { Mesh.sides(@white, col) }
     block = lambda do |a0, a1, f0, f1, z0, z1, sides, top|
       xs = [a0, a1].product([f0, f1]).map { |a, f| b.x + ax * a + b.dx * f }
       ys = [a0, a1].product([f0, f1]).map { |a, f| b.y + ay * a + b.dy * f }
@@ -288,8 +282,7 @@ class WorldMesh
   # couleur) est dessinée à part, à chaque image.
   def add_light_pole(l)
     round_shadow(l.x, l.y, 7, 7)
-    pole = [@white, POLE]
-    cube(l.x, l.y, 1.0, 1.0, 0, Scenery::LIGHT_POLE_H, pole, pole)
+    cube(l.x, l.y, 1.0, 1.0, 0, Scenery::LIGHT_POLE_H, POLE)
   end
 
   # Panneau : poteau carré + plaque à deux faces (dessin devant, dos gris
@@ -299,9 +292,8 @@ class WorldMesh
     plates = sc.art[:sign_plates][s.kind]
     w = plates[:front].width
     z0 = Scenery::SIGN_POLE
-    pole = [@white, POLE]
     # poteau derrière la plaque (il ne doit pas traverser la face avant)
-    cube(s.x - s.fx * BACK_POLE, s.y - s.fy * BACK_POLE, 0.8, 0.8, 0, z0 + w / 2.0, pole, pole)
+    cube(s.x - s.fx * BACK_POLE, s.y - s.fy * BACK_POLE, 0.8, 0.8, 0, z0 + w / 2.0, POLE)
     rx = s.fy.to_f # droite de la plaque, vue de devant
     ry = -s.fx.to_f
     [[:front, PLATE_GAP, 1], [:back, -PLATE_GAP, -1]].each do |side, off, dir|

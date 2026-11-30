@@ -22,7 +22,6 @@ class Scenery
   BREAK_SPEED = 55.0 # vitesse (px/s) à partir de laquelle une voiture arrache un poteau
   BREAK_SLOW  = 0.85 # vitesse conservée par la voiture
 
-  TRUNK_H  = 9.0  # hauteur du tronc (début du feuillage)
   POLE_H   = 30.0 # hauteur des lampadaires
   ARM_LEN  = 7.0
   TRUNK_R  = 3.0  # rayons de collision
@@ -42,8 +41,6 @@ class Scenery
   LIGHT_HEAD = [18.0, 28.0] # hauteur bas / haut du boîtier
   SIGN_POLE = 12.0 # hauteur du bas de la plaque des panneaux
 
-
-
   attr_reader :fallen_list # tous les poteaux arrachés depuis le début (pour OpenGL)
   attr_reader :items, :broken # broken : [[x, y]] poteaux arrachés à cette image (son)
 
@@ -61,8 +58,6 @@ class Scenery
     @sign_plates = %i[stop crossing limit50].to_h do |kind|
       [kind, %i[front back].to_h { |side| [side, Textures.sign_plate(kind, side)] }]
     end
-    @kmax = (city.width - City::ROAD) / City::PERIOD # carrefours : 0..kmax, 0..lmax
-    @lmax = (city.height - City::ROAD) / City::PERIOD
     @items = []
     @obstacles = Hash.new { |h, k| h[k] = [] } # case -> [[x, y, rayon, objet], ...]
     @broken = []
@@ -91,15 +86,15 @@ class Scenery
 
   # Carrefours de la route qui fait le tour de la ville : pas de feux.
   # Ceux en T ont un STOP pour la rue qui arrive (l'autre axe a la priorité).
-  def ring?(kx, ky) = kx.zero? || ky.zero? || kx == @kmax || ky == @lmax
-  def corner?(kx, ky) = [0, @kmax].include?(kx) && [0, @lmax].include?(ky)
+  def ring?(kx, ky) = kx.zero? || ky.zero? || kx == @city.blocks_x || ky == @city.blocks_y
+  def corner?(kx, ky) = [0, @city.blocks_x].include?(kx) && [0, @city.blocks_y].include?(ky)
   def lights_at?(kx, ky) = !ring?(kx, ky)
 
   # Axe (:ns ou :ew) qui doit marquer l'arrêt au STOP, ou nil.
   def stop_axis(kx, ky)
     return nil unless ring?(kx, ky) && !corner?(kx, ky)
 
-    ky.zero? || ky == @lmax ? :ns : :ew
+    ky.zero? || ky == @city.blocks_y ? :ns : :ew
   end
 
   def update(dt)
@@ -115,7 +110,6 @@ class Scenery
   end
 
   # État d'un feu : :green, :yellow ou :red, pour un axe (:ns ou :ew).
-  # Servira aussi au trafic.
   def light_state(axis, offset = 0.0)
     t = (@time + offset) % LIGHT_CYCLE
     t -= LIGHT_CYCLE / 2 if axis == :ew # l'axe est-ouest est décalé d'un demi-cycle
@@ -176,8 +170,6 @@ class Scenery
 
   private
 
-  # ------------------------------------------------------------- dessin
-
   # Le poteau tombe dans le sens où roulait la voiture (avec un peu de hasard)
   # et ne bloque plus le passage.
   def knock_down(item, car)
@@ -218,7 +210,7 @@ class Scenery
   def place_street_furniture
     t = Config::TILE
     blk = City::BLOCK
-    each_block do |bx, by|
+    @city.each_block do |bx, by|
       sides = [
         # [bordure (x, y) en fonction de i, direction de la route]
         [->(i) { [(bx + i) * t + 8, by * t] }, 0, -1],
@@ -251,8 +243,8 @@ class Scenery
     t = Config::TILE
     p = City::PERIOD
     r = City::ROAD
-    (0..(@city.width - r) / p).each do |kx|
-      (0..(@city.height - r) / p).each do |ky|
+    (0..@city.blocks_x).each do |kx|
+      (0..@city.blocks_y).each do |ky|
         ix = kx * p
         iy = ky * p
         next if corner?(kx, ky)
@@ -281,7 +273,7 @@ class Scenery
   # Parcs : deux bancs puis des arbres, sans se marcher dessus.
   def place_parks
     t = Config::TILE
-    each_block do |bx, by|
+    @city.each_block do |bx, by|
       ix = bx + City::SIDEWALK
       iy = by + City::SIDEWALK
       next unless @city.kind(ix, iy) == :park
@@ -306,12 +298,5 @@ class Scenery
         add(new_tree(x, y, @rng.rand(0.9..1.35)), TRUNK_R)
       end
     end
-  end
-
-  def each_block
-    p = City::PERIOD
-    bxs = (@city.width - City::ROAD) / p
-    bys = (@city.height - City::ROAD) / p
-    bys.times { |j| bxs.times { |i| yield i * p + City::ROAD, j * p + City::ROAD } }
   end
 end

@@ -6,11 +6,6 @@ require_relative "textures"
 class Buildings
   FLOOR = Textures::FLOOR
 
-  # Éclairage selon l'orientation de la façade (lumière venant du haut-gauche).
-  SIDE_LIGHT = { north: 1.0, west: 0.92, south: 0.78, east: 0.64 }.freeze
-
-  # Une portion de mur d'une case de large : de a vers b (vus de l'extérieur,
-  # de gauche à droite), avec une image par étage visible.
   # Rythme des fenêtres le long d'une façade (true = fenêtre, false = mur plein),
   # au choix selon le style. Les colonnes restent alignées d'un étage à l'autre.
   WINDOW_PATTERNS = {
@@ -22,13 +17,18 @@ class Buildings
     copper:   [[true, false], [true, false, false]]
   }.freeze
 
+  # Une portion de mur d'une case de large : de a vers b (vus de l'extérieur,
+  # de gauche à droite), avec une image par étage visible.
   # floors : [[n° d'étage, image, type], ...] ; awning : couleur du store (vitrine) ou nil
   Wall = Struct.new(:ax, :ay, :bx, :by, :floors, :awning)
-  Entry = Struct.new(:building, :x0, :y0, :x1, :y1, :height, :roof, :walls, :props)
+
+  # Un bâtiment prêt à dessiner : hauteur (px), tuiles du toit
+  # ([[x, y, images]]), murs par côté ({ north: [Wall...] }), équipements.
+  Entry = Struct.new(:building, :height, :roof, :walls, :props)
 
   # Équipement posé sur un toit : une boîte (emprise x0..x1, y0..y1, hauteur h
-  # au-dessus du toit), avec une image pour le dessus et une couleur par côté.
-  Prop = Struct.new(:x0, :y0, :x1, :y1, :h, :top, :colors)
+  # au-dessus du toit), avec une image pour le dessus et la couleur des côtés.
+  Prop = Struct.new(:x0, :y0, :x1, :y1, :h, :top, :color)
 
   # Types d'équipements : taille au sol (px), hauteur, couleur.
   PROPS = {
@@ -72,7 +72,7 @@ class Buildings
       east:  (0...b.th).map { |i| wall(b, style, i, b.tx + b.tw, b.ty + i, x1, y0 + (i + 1) * t, x1, y0 + i * t) }
     }
     walls.each_value(&:compact!)
-    Entry.new(b, x0, y0, x1, y1, b.floors * FLOOR, roof_tiles(b), walls, roof_props(b))
+    Entry.new(b, b.floors * FLOOR, roof_tiles(b), walls, roof_props(b))
   end
 
   # Un segment de mur (colonne n° col de la façade) ; si la case voisine est
@@ -164,14 +164,7 @@ class Buildings
     y0 = zy + @rng.rand(0..[zone - h, 0].max)
     base = spec[:color] || Textures::FACADE_COLORS.fetch(b.style)
     top = @prop_tops[[kind, w, h, base]] ||= Textures.prop_top(kind, w, h, base)
-    colors = SIDE_LIGHT.to_h do |side, light|
-      [side, [color_of(base, light), color_of(base, light * 0.75)]]
-    end
-    Prop.new(x0, y0, x0 + w, y0 + h, spec[:h], top, colors)
-  end
-
-  def color_of(rgb, f)
-    Gosu::Color.rgba(*rgb[0, 3].map { |v| (v * f).round.clamp(0, 255) }, 255)
+    Prop.new(x0, y0, x0 + w, y0 + h, spec[:h], top, base)
   end
 
   # Tuiles de toit générées une fois par (style, bords), en 3 variantes.

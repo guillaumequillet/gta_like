@@ -14,7 +14,6 @@ class Traffic
   T        = Config::TILE
   HALF     = City::ROAD * T / 2 # demi-largeur d'une route
   LANE     = HALF / 2           # décalage du milieu de la voie de droite
-  SPACING  = City::PERIOD * T   # distance entre deux carrefours
 
   CRUISE       = 100.0 # px/s (~60 km/h)
   RIGHT_TURN_V = 32.0
@@ -29,12 +28,18 @@ class Traffic
 
   DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]].freeze # nord, est, sud, ouest
 
-  # Un chauffeur et son trajet.
-  # detour : nombre de points de dépassement restant en tête du trajet (0 = aucun)
-  # stop_wait / stop_done : arrêt marqué au STOP
+  # Un chauffeur et son trajet vers le carrefour (kx, ky) :
+  #   dir / dir2 : direction en arrivant / en repartant ; turn : :straight, :left, :right
+  #   entry, stop : entrée du carrefour, ligne d'arrêt ; path : points de passage
+  #   committed : engagé dans le carrefour (on ne s'arrête plus au feu)
+  #   detour : points de dépassement restant en tête du trajet (0 = aucun)
+  #   stop_wait / stop_done : arrêt marqué au STOP
+  #   blocked_by_player : le joueur (à pied ou en voiture) bloque le passage
+  #   *_time / *_wait : chronomètres (secondes)
   Driver = Struct.new(:car, :dir, :kx, :ky, :turn, :dir2, :entry, :stop, :path,
-                      :committed, :lost_time, :blocked_time, :detour, :stuck_time, :honk_cd,
-                      :stop_wait, :stop_done, :ped_wait)
+                      :committed, :detour, :stop_wait, :stop_done, :blocked_by_player,
+                      :lost_time, :blocked_time, :stuck_time, :honk_cd, :ped_wait,
+                      keyword_init: true)
 
   STOP_WAIT = 0.8 # secondes à l'arrêt au STOP avant de repartir
   PED_PATIENCE = 3.0 # arrêtée pour un piéton depuis ce temps : on repart au pas
@@ -53,8 +58,6 @@ class Traffic
     @scenery = scenery
     @cars = cars # liste partagée avec le jeu
     @rng = Random.new(seed)
-    @kmax = (city.width - City::ROAD) / City::PERIOD # indices de carrefours : 0..kmax
-    @lmax = (city.height - City::ROAD) / City::PERIOD
     @drivers = []
     @honks = []
     @honk_cd = 0.0
@@ -71,8 +74,12 @@ class Traffic
     @drivers.reject! { |d| d.car.equal?(car) }
   end
 
+  # Appelé quand une voiture disparaît (pour nettoyer les traces de pneus...).
+  def on_remove(&block)
+    @on_remove = block
+  end
+
   def update(dt, map, player, peds, camera, driving)
-    @dt = dt
     @honks.clear
     @honk_cd -= dt
     populate(player, camera)
@@ -80,17 +87,16 @@ class Traffic
     # Chauffeur "perdu" (après un gros choc) : il abandonne la voiture.
     @drivers.reject! { |d| d.lost_time > 2.0 }
     despawn(player, camera, driving)
-    drv_by_player.keep_if { |d, _| @drivers.include?(d) }
   end
 
   private
 
   # ------------------------------------------------------------ géométrie
 
-  def center(kx, ky) = [kx * SPACING + HALF, ky * SPACING + HALF]
+  def center(kx, ky) = @city.intersection_center(kx, ky)
+  def inside?(kx, ky) = @city.intersection?(kx, ky)
   def right(d) = [-d[1], d[0]]
   def left(d) = [d[1], -d[0]]
-  def inside?(kx, ky) = kx.between?(0, @kmax) && ky.between?(0, @lmax)
 
   # Point d'entrée dans le carrefour pour une voiture allant dans la direction d.
   def entry_point(kx, ky, d)
@@ -183,12 +189,12 @@ class Traffic
     # très désorienté (gros choc) : le chauffeur se perd
     drv.lost_time = diff.abs > 100 ? drv.lost_time + dt : 0.0
 
-    target, blocker, gap = target_speed(drv, player, peds, driving)
+    target, blocker, gap = target_speed(drv, dt, player, peds, driving)
     # En train de dépasser : la file contournée est juste devant, on avance quand même.
     target = [target, 40.0].max if drv.detour.positive? && gap > -10
     try_overtake(drv, blocker, gap, dt)
     drv.stuck_time = car.speed.abs < 2 ? drv.stuck_time + dt : 0.0
-    maybe_honk(drv, dt, drv_by_player[drv])
+    maybe_honk(drv, dt)
     v = car.speed
     if v < target - 4
       car.update(dt, map, throttle: 1, steer: steer)
@@ -199,11 +205,10 @@ class Traffic
     end
   end
 
-  def target_speed(drv, player, peds, driving)
+  def target_speed(drv, dt, player, peds, driving)
     car = drv.car
     d = drv.dir
-    fx = Math.sin(car.angle * Math::PI / 180)
-    fy = -Math.cos(car.angle * Math::PI / 180)
+    fx, fy = car.forward
     front_x = car.x + fx * car.length / 2
     front_y = car.y + fy * car.length / 2
     v = CRUISE
@@ -232,7 +237,7 @@ class Traffic
         # STOP : arrêt complet à la ligne, puis on repart quand c'est libre.
         unless drv.stop_done
           if to_stop < 10 && car.speed.abs < 3
-            drv.stop_wait += @dt
+            drv.stop_wait += dt
             drv.stop_done = drv.stop_wait > STOP_WAIT && cross_clear?(drv)
           end
           must_stop = !drv.stop_done
@@ -277,9 +282,8 @@ class Traffic
     end
     # Un piéton planté devant (coincé contre nous, perdu...) : après un moment,
     # on avance au pas et il est poussé sur le côté, sinon tout le monde attend.
-    drv.ped_wait ||= 0.0
     if ped_gap < [best, 25].min && car.speed.abs < 3
-      drv.ped_wait += @dt
+      drv.ped_wait += dt
     elsif ped_gap > 40
       drv.ped_wait = 0.0
     end
@@ -294,24 +298,21 @@ class Traffic
     end
     v = [v, stop_speed(best)].min if best.finite?
     v = [v, CREEP].min if drv.ped_wait > PED_PATIENCE # (au pas, même si la voie est libre)
-    drv_by_player[drv] = by_player && best < 30
+    drv.blocked_by_player = by_player && best < 30
     [v, blocker, best]
   end
 
   # Klaxon : seulement quand c'est le joueur qui bloque (à pied ou en
   # voiture), avec un délai par voiture et une limite pour toute la ville.
-  def maybe_honk(drv, dt, by_player)
+  def maybe_honk(drv, dt)
     drv.honk_cd -= dt
-    return unless by_player
+    return unless drv.blocked_by_player
     return if drv.stuck_time < HONK_AFTER || drv.honk_cd.positive? || @honk_cd.positive?
 
     @honks << [drv.car.x, drv.car.y]
     drv.honk_cd = @rng.rand(6.0..12.0)
     @honk_cd = HONK_GAP
   end
-
-  # (par identité : un Struct change de "hash" quand ses champs changent)
-  def drv_by_player = (@by_player ||= {}.compare_by_identity)
 
   # La sortie du carrefour est-elle encombrée par une voiture arrêtée ?
   def exit_blocked?(drv)
@@ -458,8 +459,7 @@ class Traffic
     @cars.any? do |o|
       next false if o.equal?(drv.car) || o.speed.abs < 5
 
-      ofx = Math.sin(o.angle * Math::PI / 180)
-      ofy = -Math.cos(o.angle * Math::PI / 180)
+      ofx, ofy = o.forward
       next false unless ofx * -d[0] + ofy * -d[1] > 0.7 # roule vers nous
 
       along = (o.x - cx) * d[0] + (o.y - cy) * d[1]   # de l'autre côté du carrefour
@@ -474,8 +474,8 @@ class Traffic
     return if @drivers.size >= MAX_CARS
 
     10.times do
-      kx = @rng.rand(0..@kmax)
-      ky = @rng.rand(0..@lmax)
+      kx = @rng.rand(0..@city.blocks_x)
+      ky = @rng.rand(0..@city.blocks_y)
       d = DIRS.sample(random: @rng)
       nkx = kx + d[0]
       nky = ky + d[1]
@@ -498,7 +498,8 @@ class Traffic
       car.vx = d[0] * CRUISE * 0.6
       car.vy = d[1] * CRUISE * 0.6
       @cars << car
-      drv = Driver.new(car, d, 0, 0, :straight, d, nil, nil, [], false, 0.0, 0.0, 0, 0.0, 0.0)
+      drv = Driver.new(car: car, detour: 0, lost_time: 0.0, blocked_time: 0.0, stuck_time: 0.0,
+                       honk_cd: 0.0, ped_wait: 0.0)
       plan(drv, nkx, nky, d)
       @drivers << drv
       return
@@ -517,12 +518,5 @@ class Traffic
       @on_remove&.call(c)
       true
     end
-  end
-
-  public
-
-  # Appelé quand une voiture disparaît (pour nettoyer les traces de pneus...).
-  def on_remove(&block)
-    @on_remove = block
   end
 end

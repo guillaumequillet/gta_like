@@ -1,4 +1,3 @@
-require_relative "config"
 require_relative "city"
 
 # GPS : itinéraire par les rues entre deux points de la ville.
@@ -7,15 +6,11 @@ require_relative "city"
 # tronçon le plus proche, puis on passe par les carrefours (trajet en L,
 # aussi court que n'importe quel autre sur une grille).
 class Gps
-  def initialize
-    t = Config::TILE
-    @t = t
-    @kmax = Config::BLOCKS_X
-    @lmax = Config::BLOCKS_Y
+  def initialize(city)
+    @city = city
+    @kmax = city.blocks_x # carrefours : 0..kmax, 0..lmax
+    @lmax = city.blocks_y
   end
-
-  # Centre du carrefour (kx, ky) en coordonnées monde.
-  def node(kx, ky) = [(kx * City::PERIOD + City::ROAD / 2.0) * @t, (ky * City::PERIOD + City::ROAD / 2.0) * @t]
 
   # Liste de points monde, de (x0, y0) jusqu'à (x1, y1), en suivant les rues.
   def route(x0, y0, x1, y1)
@@ -40,15 +35,20 @@ class Gps
     [[x0, y0], sp, pa, corner, pb, ep, [x1, y1]]
   end
 
+  # Longueur d'un itinéraire (pixels monde).
+  def self.length(route) = route.each_cons(2).sum { |a, b| Gosu.distance(*a, *b) }
+
   private
 
+  def node(kx, ky) = @city.intersection_center(kx, ky)
   def dist(a, b) = Math.hypot(a[0] - b[0], a[1] - b[1])
 
   # Point le plus proche sur l'axe d'une route, et les deux carrefours qui
   # encadrent ce tronçon.
   def snap(x, y)
-    fx = x.to_f / @t / City::PERIOD - City::ROAD / 2.0 / City::PERIOD # en "carrefours"
-    fy = y.to_f / @t / City::PERIOD - City::ROAD / 2.0 / City::PERIOD
+    t = Config::TILE
+    fx = x.to_f / t / City::PERIOD - City::ROAD / 2.0 / City::PERIOD # en "carrefours"
+    fy = y.to_f / t / City::PERIOD - City::ROAD / 2.0 / City::PERIOD
     kx = fx.round.clamp(0, @kmax)
     ky = fy.round.clamp(0, @lmax)
     vx, = node(kx, 0) # route verticale la plus proche

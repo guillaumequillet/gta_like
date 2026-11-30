@@ -1,4 +1,5 @@
 require_relative "textures"
+require_relative "walker"
 
 # Les piétons : ils font le tour des pâtés de maisons par le trottoir et
 # traversent aux passages piétons quand le feu est rouge pour les voitures.
@@ -7,18 +8,20 @@ require_relative "textures"
 # 2 = sud-est, 3 = sud-ouest), au milieu du trottoir. On va d'un coin au
 # suivant (sens horaire ou non), ou on traverse vers le coin du pâté voisin.
 class Pedestrian
+  include Walker
+
   WALK_SPEED = (26.0..38.0)
   RUN_SPEED  = 80.0
   TURN_SPEED = 540.0
   STEP_LEN   = 8.0
-  CYCLE      = [0, 1, 0, -1].freeze
-  RADIUS     = 4.0
+  STUCK_TIME = 2.5 # sans se rapprocher de son but : on fait demi-tour
 
   attr_reader :x, :y, :state, :angle, :inset
-  attr_accessor :bi, :bj, :corner, :dir, :path, :down_time
+  attr_reader :sheet # planche du personnage debout
+  # trajet : pâté (bi, bj), coin visé, sens du tour (1 / -1), points de passage
+  attr_accessor :bi, :bj, :corner, :dir, :path
 
   # inset : "couloir" personnel sur le trottoir (distance au bord du pâté)
-  # sheet : planche du personnage debout
   def initialize(x, y, down_image, rng, inset, sheet)
     @sheet = sheet
     @x = x.to_f
@@ -39,22 +42,15 @@ class Pedestrian
   end
 
   def down? = @state == :down
-
-  attr_reader :sheet
-
-  # Position dans le cycle de marche : -1, 0 ou 1.
-  def stride = @moving ? CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size] : 0
-
-  # Petit rebond de la marche (voir Player#bob).
-  def bob = @moving && stride.zero? ? 1.0 : 0.0
+  def moving? = @moving
+  def reflex? = @reflex
+  def gone? = down? && @down_time > Crowd::BODY_TIME
 
   # Corps au sol : [image, opacité 0..1] (il s'efface à la fin).
   def sprite
     fade = @down_time > Crowd::BODY_TIME - 2 ? ((Crowd::BODY_TIME - @down_time) / 2).clamp(0.0, 1.0) : 1.0
     [@down_image, fade]
   end
-  def reflex? = @reflex
-  def gone? = down? && @down_time > Crowd::BODY_TIME
 
   def update(dt, crowd, map)
     case @state
@@ -97,6 +93,12 @@ class Pedestrian
     @y = ny
   end
 
+  # Nouveau but : on repart de zéro pour juger si l'on progresse.
+  def reset_progress
+    @stuck = 0.0
+    @best_dist = nil
+  end
+
   private
 
   def update_walk(dt, crowd)
@@ -113,7 +115,7 @@ class Pedestrian
       @x = tx
       @y = ty
       @path.shift
-      reset_progress # nouveau but : on repart de zéro
+      reset_progress
       # Au bord du trottoir : on attend que les voitures aient le rouge.
       nxt = @path.first
       @state = :wait if nxt && nxt[2] && !crowd.can_cross?(nxt[2])
@@ -158,8 +160,6 @@ class Pedestrian
 
   # On n'avance plus vers son but (bloqué, bousculé) : au bout d'un moment,
   # on renonce et on fait demi-tour.
-  STUCK_TIME = 2.5
-
   def check_progress(dt, dist, crowd)
     @stuck ||= 0.0
     @best_dist ||= dist
@@ -175,15 +175,6 @@ class Pedestrian
     @best_dist = nil
     crowd.unstick(self)
   end
-
-  public
-
-  def reset_progress
-    @stuck = 0.0
-    @best_dist = nil
-  end
-
-  private
 
   def update_flee(dt, map)
     @flee_time -= dt
@@ -217,12 +208,6 @@ class Pedestrian
     @angle = (@angle + @spin * dt) % 360
     @spin *= Math.exp(-4 * dt)
   end
-
-  def turn_towards(target, dt)
-    diff = Gosu.angle_diff(@angle, target)
-    max = TURN_SPEED * dt
-    @angle = (@angle + diff.clamp(-max, max)) % 360
-  end
 end
 
 # Gère la population de piétons autour du joueur.
@@ -243,17 +228,12 @@ class Crowd
 
   def self.shadow = @shadow ||= Textures.shadow
 
-  # Toutes les images des piétons (pour l'atlas OpenGL).
-  def images = @looks.flat_map { |down, sheet| [down] + sheet.values } + [Crowd.shadow]
-
   attr_reader :peds, :knocked, :hits # hits : [[x, y, vitesse]] renversés à cette image (son)
 
   def initialize(city, scenery, seed: 4321)
     @city = city
     @scenery = scenery
     @rng = Random.new(seed)
-    @bx = (city.width - City::ROAD) / City::PERIOD
-    @by = (city.height - City::ROAD) / City::PERIOD
     @looks = Array.new(14) do
       look = Textures.random_look(@rng)
       [Textures.character_down(look), Textures.person_sheet(look)]
@@ -263,6 +243,9 @@ class Crowd
     @knocked = 0
     @first = true # au démarrage, on remplit aussi l'écran
   end
+
+  # Toutes les images des piétons (pour l'atlas OpenGL).
+  def images = @looks.flat_map { |down, sheet| [down] + sheet.values } + [Crowd.shadow]
 
   def update(dt, player, cars, map, on_foot, camera)
     @hits.clear
@@ -309,28 +292,26 @@ class Crowd
   # Choisit la suite du trajet d'un piéton arrivé à un coin.
   def plan(p)
     r = @rng.rand
-    if r < 0.25 && cross(p)
-      nil
-    else
-      p.dir = -p.dir if r > 0.85 # demi-tour
-      p.corner = (p.corner + p.dir) % 4
-      p.path << [*corner_pos(p.bi, p.bj, p.corner, p.inset), nil]
-    end
+    return if r < 0.25 && cross(p)
+
+    p.dir = -p.dir if r > 0.85 # demi-tour
+    p.corner = (p.corner + p.dir) % 4
+    p.path << [*corner_pos(p.bi, p.bj, p.corner, p.inset), nil]
   end
 
   private
 
-  # Coordonnées monde d'un coin de pâté.
+  # Rectangle d'un pâté (trottoir compris), en pixels monde.
   def block_rect(bi, bj)
     t = Config::TILE
-    x0 = (bi * City::PERIOD + City::ROAD) * t
-    y0 = (bj * City::PERIOD + City::ROAD) * t
-    [x0, y0, x0 + City::BLOCK * t, y0 + City::BLOCK * t]
+    tx, ty = @city.block_origin(bi, bj)
+    [tx * t, ty * t, (tx + City::BLOCK) * t, (ty + City::BLOCK) * t]
   end
 
   # sx, sy : côté du coin (-1 = ouest/nord, +1 = est/sud)
   def corner_sides(c) = [[1, 2].include?(c) ? 1 : -1, [2, 3].include?(c) ? 1 : -1]
 
+  # Coordonnées monde d'un coin de pâté, à "inset" du bord.
   def corner_pos(bi, bj, c, inset)
     x0, y0, x1, y1 = block_rect(bi, bj)
     sx, sy = corner_sides(c)
@@ -343,12 +324,11 @@ class Crowd
   def cross(p)
     sx, sy = corner_sides(p.corner)
     options = []
-    options << :x if (p.bi + sx).between?(0, @bx - 1)
-    options << :y if (p.bj + sy).between?(0, @by - 1)
+    options << :x if (p.bi + sx).between?(0, @city.blocks_x - 1)
+    options << :y if (p.bj + sy).between?(0, @city.blocks_y - 1)
     return false if options.empty?
 
-    t = Config::TILE
-    road = City::ROAD * t
+    road = City::ROAD * Config::TILE
     x0, y0, x1, y1 = block_rect(p.bi, p.bj)
     cx = sx.positive? ? x1 : x0
     cy = sy.positive? ? y1 : y0
@@ -381,8 +361,8 @@ class Crowd
     max_tries = @first ? 3000 : 12
     while @peds.size < MAX_PEDS && tries < max_tries
       tries += 1
-      bi = @rng.rand(@bx)
-      bj = @rng.rand(@by)
+      bi = @rng.rand(@city.blocks_x)
+      bj = @rng.rand(@city.blocks_y)
       c = @rng.rand(4)
       dir = @rng.rand < 0.5 ? 1 : -1
       inset = 16 + @rng.rand(-4.0..4.0)

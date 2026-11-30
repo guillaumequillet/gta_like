@@ -5,11 +5,10 @@ require_relative "city"
 # Chaque case a une pile d'images (base + calques : bordures, marquages),
 # dessinée par OpenGL (voir gl/gl_world.rb).
 class Tilemap
-
   attr_reader :width, :height, :city
 
-  # scenery : obstacles du mobilier urbain (troncs, poteaux), optionnel.
-  def initialize(city, scenery: nil, seed: 1234)
+  # scenery : obstacles du mobilier urbain (troncs, poteaux).
+  def initialize(city, scenery, seed: 1234)
     @city   = city
     @scenery = scenery
     @width  = city.width
@@ -19,26 +18,19 @@ class Tilemap
     @ground = Array.new(@height) { |ty| Array.new(@width) { |tx| ground_layers(tx, ty) } }
   end
 
-  def pixel_width  = @width * Config::TILE
-  def pixel_height = @height * Config::TILE
-
   # Peut-on marcher sur ce point (coordonnées monde) ?
   def solid_at?(x, y)
-    kind = @city.kind((x / Config::TILE).floor, (y / Config::TILE).floor)
+    kind = @city.kind_at(x, y)
     return true if kind == :building || kind == :outside
 
-    @scenery ? @scenery.solid_at?(x, y) : false
+    @scenery.solid_at?(x, y)
   end
 
   # Ce point est-il dans un bâtiment ? (caméra poursuite)
-  def building_at?(x, y)
-    @city.kind((x / Config::TILE).floor, (y / Config::TILE).floor) == :building
-  end
+  def building_at?(x, y) = @city.kind_at(x, y) == :building
 
   # Petits obstacles ronds proches : [[x, y, rayon], ...]
-  def obstacles_near(x, y, radius)
-    @scenery ? @scenery.obstacles_near(x, y, radius) : []
-  end
+  def obstacles_near(x, y, radius) = @scenery.obstacles_near(x, y, radius)
 
   # Chaque calque d'image du sol : (tx, ty, image Gosu). Sert au rendu OpenGL.
   def each_ground_layer

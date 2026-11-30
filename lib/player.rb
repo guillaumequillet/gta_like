@@ -1,16 +1,20 @@
 require_relative "textures"
+require_relative "walker"
 
 # Le personnage contrôlé par le joueur, à pied.
 class Player
+  include Walker
+
   WALK_SPEED = 55.0  # pixels monde / seconde
-  RUN_SPEED  = 105.0 # avec Maj
+  RUN_SPEED  = 105.0 # en courant
   TURN_SPEED = 720.0 # degrés / seconde
   STEP_LEN   = 9.0   # distance parcourue par image d'animation
-
-  # Cycle de marche : jambes au milieu, gauche devant, milieu, droite devant.
-  CYCLE = [0, 1, 0, -1].freeze
+  RADIUS     = 4     # demi-largeur de la "boîte" de collision
+  # coins + milieux des côtés + centre (pour ne pas passer à travers un poteau)
+  PROBES = [-RADIUS, 0, RADIUS].product([-RADIUS, 0, RADIUS]).freeze
 
   attr_reader :x, :y, :angle, :speed
+  attr_reader :sheet # planche du personnage debout (8 vues x 3 poses)
 
   def initialize(x, y)
     @x = x.to_f
@@ -18,19 +22,11 @@ class Player
     @angle = 180.0 # regarde vers le bas au départ
     @speed = 0.0
     @walk_dist = 0.0
-    @sheet = Textures.person_sheet(Textures::PLAYER_LOOK) # planche du personnage debout
+    @sheet = Textures.person_sheet(Textures::PLAYER_LOOK)
   end
 
-  # Images du joueur (pour l'atlas OpenGL) et position dans le cycle de marche.
-  attr_reader :sheet
-
   def images = @sheet.values
-
-  def stride = @speed.zero? ? 0 : CYCLE[(@walk_dist / STEP_LEN).floor % CYCLE.size]
-
-  # Petit rebond de la marche : le corps monte d'un pixel quand les jambes
-  # se croisent.
-  def bob = !@speed.zero? && stride.zero? ? 1.0 : 0.0
+  def moving? = !@speed.zero?
 
   # Téléporte le joueur (sortie de voiture...).
   def place(x, y, angle = @angle)
@@ -40,12 +36,11 @@ class Player
     @speed = 0.0
   end
 
-  # Le joueur tiendrait-il à cet endroit ?
+  # Le joueur tiendrait-il à cet endroit ? (world : répond à solid_at?)
   def fits?(world, x, y) = !blocked?(world, x, y)
 
-  # dx, dy : direction voulue (-1, 0 ou 1 chacun).
-  # map : tout objet qui répond à solid_at?(x, y).
-  def update(dt, dx, dy, running, map)
+  # (dx, dy) : direction voulue dans le monde (pas forcément unitaire).
+  def update(dt, dx, dy, running, world)
     if dx.zero? && dy.zero?
       @speed = 0.0
       @walk_dist = 0.0 # revient en position "debout"
@@ -56,11 +51,11 @@ class Player
     @speed = running ? RUN_SPEED : WALK_SPEED
     # Un axe après l'autre : si un seul est bloqué, on glisse le long du mur.
     # Si on est déjà coincé (une voiture poussée sur nous), on se dégage librement.
-    stuck = blocked?(map, @x, @y)
+    stuck = blocked?(world, @x, @y)
     nx = @x + dx / len * @speed * dt
-    @x = nx if stuck || !blocked?(map, nx, @y)
+    @x = nx if stuck || !blocked?(world, nx, @y)
     ny = @y + dy / len * @speed * dt
-    @y = ny if stuck || !blocked?(map, @x, ny)
+    @y = ny if stuck || !blocked?(world, @x, ny)
 
     turn_towards(Gosu.angle(0, 0, dx, dy), dt)
     @walk_dist += @speed * dt
@@ -68,18 +63,7 @@ class Player
 
   private
 
-  RADIUS = 4 # demi-largeur de la "boîte" de collision
-  # coins + milieux des côtés + centre (pour ne pas passer à travers un poteau)
-  PROBES = [-RADIUS, 0, RADIUS].product([-RADIUS, 0, RADIUS]).freeze
-
-  def blocked?(map, x, y)
-    PROBES.any? { |ox, oy| map.solid_at?(x + ox, y + oy) }
-  end
-
-  # Rotation progressive vers l'angle cible, par le plus court chemin.
-  def turn_towards(target, dt)
-    diff = Gosu.angle_diff(@angle, target)
-    max = TURN_SPEED * dt
-    @angle = (@angle + diff.clamp(-max, max)) % 360
+  def blocked?(world, x, y)
+    PROBES.any? { |ox, oy| world.solid_at?(x + ox, y + oy) }
   end
 end
