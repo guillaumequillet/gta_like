@@ -9,8 +9,11 @@ class SceneLights
   FOG_START = 0.8   # le brouillard commence à 80 % de la distance d'affichage
   NEAR_CUT = 6.0    # on ne dessine pas ce qui est à moins de 6 px de l'œil (voiture qui frôle la caméra)
 
-  MAX_LAMPS = 24
-  MAX_SPOTS = 12
+  # On prend toutes les lumières dont la lueur peut se voir à l'écran (jusqu'à
+  # la distance d'affichage), pas seulement les plus proches : sinon elles
+  # s'allument au fur et à mesure qu'on avance. (= tailles des tableaux des shaders)
+  MAX_LAMPS = 128
+  MAX_SPOTS = 32
   LAMP_RADIUS = 62.0  # portée de la lumière d'un lampadaire
   HEAD_RANGE = 120.0  # portée des phares
   HEAD_CONE = 0.82    # cosinus du demi-angle du faisceau des phares
@@ -34,8 +37,8 @@ class SceneLights
 
     # voitures en feu : elles éclairent autour d'elles
     cars.select(&:burning?).first(4).each { |c| @lamps.push(c.x, c.y, 12.0, 70.0) }
-    add_street_lamps(camera.x, camera.y)
-    add_headlights(camera.x, camera.y, cars)
+    add_street_lamps(camera)
+    add_headlights(camera, cars)
   end
 
   # Envoie les lumières au programme (déjà actif). near : distance de découpe
@@ -56,20 +59,21 @@ class SceneLights
 
   private
 
-  def add_street_lamps(cx, cy)
-    near = @street_lamps.reject(&:fallen).filter_map do |l|
+  def add_street_lamps(camera)
+    visible = @street_lamps.reject(&:fallen).filter_map do |l|
       hx = l.x + l.dx * Scenery::ARM_LEN
       hy = l.y + l.dy * Scenery::ARM_LEN
-      d = Math.hypot(hx - cx, hy - cy)
-      [d, hx, hy] if d < 500
+      [Math.hypot(hx - camera.x, hy - camera.y), hx, hy] if camera.sees?(hx, hy, LAMP_RADIUS)
     end
-    near.sort_by!(&:first)
-    near.first(MAX_LAMPS - @lamps.size / 4).each { |_, hx, hy| @lamps.push(hx, hy, Scenery::POLE_H - 4, LAMP_RADIUS) }
+    visible.sort_by!(&:first) # au-delà du maximum, on garde les plus proches
+    visible.first(MAX_LAMPS - @lamps.size / 4).each { |_, hx, hy| @lamps.push(hx, hy, Scenery::POLE_H - 4, LAMP_RADIUS) }
   end
 
   # Phares : un cône devant chaque voiture, un peu incliné vers le sol.
-  def add_headlights(cx, cy, cars)
-    lit = cars.filter_map { |c| !c.wrecked? && (d = Math.hypot(c.x - cx, c.y - cy)) < 400 ? [d, c] : nil }
+  def add_headlights(camera, cars)
+    lit = cars.filter_map do |c|
+      [Math.hypot(c.x - camera.x, c.y - camera.y), c] if !c.wrecked? && camera.sees?(c.x, c.y, HEAD_RANGE)
+    end
     lit.sort_by!(&:first)
     lit.first(MAX_SPOTS).each do |_, c|
       fx, fy = c.forward

@@ -1,5 +1,6 @@
 require_relative "gl_util"
 require_relative "shaders"
+require_relative "glow"
 require_relative "car_model"
 
 # Dessin des véhicules : un modèle 3D par type (voiture, camionnette), une
@@ -39,11 +40,16 @@ class CarRenderer
     return if cars.empty?
 
     start(matrix, lights, shadow: false)
-    glActiveTexture(GL_TEXTURE0)
+    @prog.int("u_tex", 0)
+    @prog.int("u_glow", 1)
     cars.each do |c|
       model = @models[c.kind]
       glBindVertexArray(model[:vao])
-      glBindTexture(GL_TEXTURE_2D, texture(c))
+      tex, glow = textures(c)
+      glActiveTexture(GL_TEXTURE1)
+      glBindTexture(GL_TEXTURE_2D, glow)
+      glActiveTexture(GL_TEXTURE0)
+      glBindTexture(GL_TEXTURE_2D, tex)
       @prog.float("u_car", c.x, c.y, Geom.rad(c.angle))
       @prog.float("u_wheels", c.wheel_spin, c.wheel_steer)
       glDrawArrays(GL_TRIANGLES, CarModel::SHADOW_VERTS, model[:count] - CarModel::SHADOW_VERTS)
@@ -65,12 +71,14 @@ class CarRenderer
     { vao: GLUtil.vertex_array(vbo, LAYOUT), count: verts.size / CarModel::FLOATS }
   end
 
-  def texture(car)
+  # [texture, texture de lumière] d'un véhicule.
+  def textures(car)
     @textures[[car.kind, car.color]] ||= begin
       canvas, = if car.kind == :van then Textures.van_atlas(car.color)
                 else Textures.car_atlas(car.color, Car::WIDTH, Car::LENGTH)
                 end
-      GLUtil.mipmaps(GLUtil.texture(Textures::CAR_ATLAS, Textures::CAR_ATLAS, canvas.to_blob), 1)
+      blob = canvas.to_blob
+      [blob, Glow.mask(blob)].map { |px| GLUtil.mipmaps(GLUtil.texture(Textures::CAR_ATLAS, Textures::CAR_ATLAS, px), 1) }
     end
   end
 end

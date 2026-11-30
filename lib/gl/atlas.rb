@@ -1,10 +1,12 @@
 require_relative "gl_util"
+require_relative "glow"
 
 # Une grande texture (1024 x 1024) qui regroupe toutes les petites images
 # du monde (façades, toits, arbres, personnages...). Les images y sont rangées
 # en "étagères" : de gauche à droite, puis on passe à la ligne.
 # Avantage : une seule texture pour presque tout le monde -> peu de
 # changements d'état, et le tampon de profondeur gère tous les recouvrements.
+# Elle a une jumelle, la texture de lumière (voir Glow), rangée pareil.
 class Atlas
   SIZE = 1024
   # Autour de chaque image, on recopie ses bords sur PAD pixels : vues de loin
@@ -16,6 +18,7 @@ class Atlas
 
   def initialize
     @pixels = "\0".b * (SIZE * SIZE * 4)
+    @glow = "\0".b * (SIZE * SIZE * 4)
     @cache = {}.compare_by_identity # image -> coordonnées de texture
     @x = 0
     @y = 0
@@ -37,7 +40,10 @@ class Atlas
     [(u0 + u1) / 2, (v0 + v1) / 2, (u0 + u1) / 2, (v0 + v1) / 2]
   end
 
-  def upload = GLUtil.texture(SIZE, SIZE, @pixels)
+  # Envoie l'atlas au GPU : [texture, texture de lumière], avec leurs mipmaps.
+  def upload
+    [@pixels, @glow].map { |px| GLUtil.mipmaps(GLUtil.texture(SIZE, SIZE, px), MAX_LEVEL) }
+  end
 
   private
 
@@ -53,21 +59,27 @@ class Atlas
     end
     raise "Atlas plein" if @y + ch > SIZE
 
-    blob = img.to_blob
     ox = @x + PAD # coin de l'image dans l'atlas
     oy = @y + PAD
-    (-PAD...h + PAD).each do |row|
-      src = row.clamp(0, h - 1) # au-dessus / en dessous : on recopie la ligne du bord
-      line = blob[src * w * 4, w * 4]
-      line = line[0, 4] * PAD + line + line[-4, 4] * PAD # à gauche / à droite : le pixel du bord
-      @pixels[((oy + row) * SIZE + ox - PAD) * 4, line.bytesize] = line
-    end
+    blob = img.to_blob
+    copy(@pixels, blob, ox, oy, w, h)
+    copy(@glow, Glow.mask(blob), ox, oy, w, h)
     eps = 0.02 # léger retrait : on reste dans l'image
     rect = [(ox + eps) / SIZE.to_f, (oy + eps) / SIZE.to_f,
             (ox + w - eps) / SIZE.to_f, (oy + h - eps) / SIZE.to_f]
     @x += cw
     @row_h = [@row_h, ch].max
     rect
+  end
+
+  # Recopie l'image en (ox, oy), entourée de ses pixels de bord sur PAD pixels.
+  def copy(dest, blob, ox, oy, w, h)
+    (-PAD...h + PAD).each do |row|
+      src = row.clamp(0, h - 1) # au-dessus / en dessous : on recopie la ligne du bord
+      line = blob[src * w * 4, w * 4]
+      line = line[0, 4] * PAD + line + line[-4, 4] * PAD # à gauche / à droite : le pixel du bord
+      dest[((oy + row) * SIZE + ox - PAD) * 4, line.bytesize] = line
+    end
   end
 
   def align(n) = (n + ALIGN - 1) / ALIGN * ALIGN

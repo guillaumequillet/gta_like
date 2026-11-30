@@ -13,17 +13,18 @@ module Shaders
   GLSL
 
   # Lumière du jour, lumières de la nuit (lampadaires, phares) et pixels qui
-  # brillent dans le noir.
+  # brillent dans le noir (lus dans la texture de lumière, voir Glow).
+  # (tailles des tableaux : SceneLights::MAX_LAMPS et MAX_SPOTS)
   LIGHTING = <<~GLSL
     uniform float u_near; // ce qui frôle la caméra n'est pas dessiné
     void near_cut() { if (distance(v_world, u_eye) < u_near) discard; }
     uniform vec3 u_ambient;      // lumière du jour (couleur, selon l'heure)
     uniform float u_night;       // 0 = jour, 1 = nuit
     uniform int u_lamp_count;
-    uniform vec4 u_lamps[24];    // lampadaires : x, y, z, rayon
+    uniform vec4 u_lamps[128];   // lampadaires : x, y, z, rayon
     uniform int u_spot_count;
-    uniform vec4 u_spot_pos[12]; // phares : x, y, z, portée
-    uniform vec4 u_spot_dir[12]; // phares : direction, cosinus du demi-angle
+    uniform vec4 u_spot_pos[32]; // phares : x, y, z, portée
+    uniform vec4 u_spot_dir[32]; // phares : direction, cosinus du demi-angle
     const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.5);
     const vec3 HEAD_COLOR = vec3(1.0, 0.95, 0.78);
     // Lumières de la nuit : lampadaires et phares, en paliers (pixel-art).
@@ -50,20 +51,11 @@ module Shaders
       }
       return min(sum, vec3(1.0)) * u_night; // plafonné : jamais "fluo"
     }
-    // Pixels qui brillent dans le noir : fenêtres allumées, vitrines, ampoules,
-    // phares (jaune chaud), feux arrière (rouge très saturé), feux tricolores.
-    bool glows(vec3 c) {
-      return (c.r > 0.9 && c.g > 0.78 && c.b > 0.45 && c.b < 0.8) ||
-             (c.r > 0.78 && c.g < 0.13 && c.b < 0.13) ||
-             (c.r > 0.95 && c.g < 0.3) ||
-             (c.r > 0.95 && c.g > 0.7 && c.b < 0.3) ||
-             (c.g > 0.95 && c.r < 0.4);
-    }
-    // base : couleur de la texture ; shaded : avec l'orientation de la face.
-    vec3 lit(vec3 base, vec3 shaded) {
+    // base : couleur de la texture ; shaded : avec l'orientation de la face ;
+    // glow : lumière propre du pixel (fenêtre allumée, phare...), jamais assombrie.
+    vec3 lit(vec3 base, vec3 shaded, vec3 glow) {
       vec3 col = shaded * u_ambient + base * night_lights(v_world);
-      if (glows(base)) col = max(col, base * mix(1.0, 1.1, u_night));
-      return col;
+      return max(col, glow * mix(1.0, 1.1, u_night));
     }
   GLSL
 
@@ -95,9 +87,9 @@ module Shaders
     out vec4 o_color;
     void main() {
       near_cut();
-      vec4 c = texture(u_tex, v_uv);
-      if (c.a < 0.5) discard; // pixels transparents des calques (bordures, marquages)
-      o_color = vec4(mix(lit(c.rgb, c.rgb), u_fog_color, fog(v_world)), 1.0);
+      vec4 c = texture(u_tex, v_uv); // tuiles opaques (calques déjà fusionnés)
+      // le sol ne brille jamais par lui-même (peinture, fleurs : seulement éclairés)
+      o_color = vec4(mix(lit(c.rgb, c.rgb, vec3(0.0)), u_fog_color, fog(v_world)), 1.0);
     }
   GLSL
 
@@ -133,6 +125,7 @@ module Shaders
     in vec4 v_color;
     in vec3 v_world;
     uniform sampler2D u_tex;
+    uniform sampler2D u_glow;
     uniform int u_mode;
     #{FOG}
     #{LIGHTING}
@@ -141,10 +134,11 @@ module Shaders
     void main() {
       if (u_mode == 0) near_cut();
       vec4 c = texture(u_tex, v_uv) * v_color;
+      vec3 glow = texture(u_glow, v_uv).rgb * v_color.rgb;
       float f = fog(v_world);
       if (u_mode == 1) {
         bool shadow = max(c.r, max(c.g, c.b)) < 0.05;
-        vec3 col = shadow ? c.rgb : lit(c.rgb, c.rgb);
+        vec3 col = shadow ? c.rgb : lit(c.rgb, c.rgb, glow);
         float a = shadow ? c.a * (1.0 - 0.7 * u_night) : c.a;
         o_color = vec4(col, a * (1.0 - f));
         return;
@@ -152,7 +146,7 @@ module Shaders
       if (c.a < 0.5) discard;
       // toits ~0,98, façades nord ~1, ouest ~0,98, sud ~0,67, est ~0,72
       float light = min(0.85 + 0.25 * dot(normalize(v_normal), LIGHT), 1.0);
-      o_color = vec4(mix(lit(c.rgb, c.rgb * light), u_fog_color, f), 1.0);
+      o_color = vec4(mix(lit(c.rgb, c.rgb * light, glow), u_fog_color, f), 1.0);
     }
   GLSL
 
@@ -205,6 +199,7 @@ module Shaders
     in vec3 v_normal;
     in vec3 v_world;
     uniform sampler2D u_tex;
+    uniform sampler2D u_glow;
     uniform int u_shadow;
     #{FOG}
     #{LIGHTING}
@@ -216,8 +211,9 @@ module Shaders
       near_cut();
       vec4 c = texture(u_tex, v_uv.xy / v_uv.z);
       if (c.a < 0.5) discard;
+      vec3 glow = texture(u_glow, v_uv.xy / v_uv.z).rgb;
       float light = 0.5 + 0.5 * max(dot(normalize(v_normal), LIGHT), 0.0);
-      o_color = vec4(mix(lit(c.rgb, c.rgb * light), u_fog_color, f), 1.0);
+      o_color = vec4(mix(lit(c.rgb, c.rgb * light, glow), u_fog_color, f), 1.0);
     }
   GLSL
 

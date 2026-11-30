@@ -5,7 +5,8 @@ require_relative "textures"
 # Le dessin en 3D est fait par OpenGL (voir gl/world_mesh.rb et gl/gl_world.rb).
 class Scenery
   # sprite : image de l'arbre entier (toujours face à la caméra)
-  Tree  = Struct.new(:x, :y, :scale, :sprite)
+  # pit : image de la fosse d'herbe au pied (arbres du trottoir), ou nil
+  Tree  = Struct.new(:x, :y, :scale, :sprite, :pit)
   # fallen : angle de chute (degrés) une fois arraché, nil s'il est debout
   # fall_t : secondes écoulées depuis l'arrachage (animation de la chute)
   Lamp  = Struct.new(:x, :y, :dx, :dy, :fallen, :fall_t) # (dx, dy) : direction de la route
@@ -30,6 +31,7 @@ class Scenery
   # Distance à la bordure du trottoir (le trottoir fait 32 px de large).
   CURB_LAMP  = 5
   CURB_TREE  = 9
+  PIT_SIZE   = [18, 14] # fosse d'arbre : le long de la rue x en travers (px)
   CURB_BENCH = 25 # en retrait, contre les façades
   CURB_BOOTH = 24
 
@@ -49,6 +51,8 @@ class Scenery
     @rng = Random.new(seed + 555)
     @time = 0.0
     @tree_sprites = Array.new(6) { |i| Textures.tree_sprite(seed + i) }
+    # fosses d'arbre, allongées dans le sens de la rue (horizontale / verticale)
+    @tree_pits = { h: Textures.tree_pit(*PIT_SIZE, seed), v: Textures.tree_pit(*PIT_SIZE.reverse, seed + 1) }
     @round_shadow = Textures.blob_shadow(16, 16) # étirée sous chaque objet
     @bench = Textures.bench_parts
     @booth = Textures.payphone_parts
@@ -194,8 +198,9 @@ class Scenery
     end
   end
 
-  def new_tree(x, y, scale)
-    Tree.new(x, y, scale, @tree_sprites.sample(random: @rng))
+  # street : direction de la rue (:h ou :v) pour un arbre du trottoir, nil au parc
+  def new_tree(x, y, scale, street = nil)
+    Tree.new(x, y, scale, @tree_sprites.sample(random: @rng), street && @tree_pits[street])
   end
 
   def add_bench(x, y, dx, dy)
@@ -225,7 +230,7 @@ class Scenery
         end
         [3, 9].each { |i| add(Lamp.new(*at.(i, CURB_LAMP), dx, dy), POLE_R) }
         [6, 12].each do |i|
-          add(new_tree(*at.(i, CURB_TREE), @rng.rand(0.85..1.1)), TRUNK_R) if @rng.rand < 0.7
+          add(new_tree(*at.(i, CURB_TREE), @rng.rand(0.85..1.1), dx.zero? ? :h : :v), TRUNK_R) if @rng.rand < 0.7
         end
         add_bench(*at.(11, CURB_BENCH), dx, dy) if @rng.rand < 0.35
         # limitation de vitesse, tournée vers les voitures de la voie la plus proche

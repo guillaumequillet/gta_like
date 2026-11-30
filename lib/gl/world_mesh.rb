@@ -195,6 +195,10 @@ class WorldMesh
   # Arbre : son ombre seulement (l'arbre est une image face à la caméra,
   # dessinée à chaque image par gl_world).
   def add_tree(t, _sc)
+    if (pit = t.pit) # fosse d'herbe au pied des arbres du trottoir (sous l'ombre)
+      @ground_alpha.flat(t.x - pit.width / 2.0, t.y - pit.height / 2.0, t.x + pit.width / 2.0,
+                         t.y + pit.height / 2.0, 0, @atlas.add(pit))
+    end
     s = t.scale
     round_shadow(t.x, t.y, 20 * s, 20 * s)
   end

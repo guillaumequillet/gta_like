@@ -1,5 +1,6 @@
 require_relative "gl_util"
 require_relative "shaders"
+require_relative "glow"
 require_relative "world_mesh"
 require_relative "dynamic_scene"
 require_relative "scene_lights"
@@ -82,21 +83,11 @@ class GLWorld
   def build_ground
     t = Config::TILE
     layers = {}.compare_by_identity # image Gosu -> numéro de couche
-    @tilemap.each_ground_layer { |_, _, img| layers[img] ||= layers.size }
-    data = layers.keys.map(&:to_blob).join
-    @ground_tex = GLUtil.gen(:glGenTextures)
-    glBindTexture(GL_TEXTURE_2D_ARRAY, @ground_tex)
-    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, t, t, layers.size, 0, GL_RGBA, GL_UNSIGNED_BYTE, data)
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR)
-    glTexParameterf(GL_TEXTURE_2D_ARRAY, GLUtil::MAX_ANISOTROPY, 16.0)
-    glGenerateMipmap(GL_TEXTURE_2D_ARRAY)
-    glBindTexture(GL_TEXTURE_2D_ARRAY, 0)
+    @tilemap.each_tile { |_, _, img| layers[img] ||= layers.size }
+    @ground_tex = tile_array(layers.keys.map(&:to_blob).join, layers.size)
 
     verts = []
-    @tilemap.each_ground_layer do |tx, ty, img|
+    @tilemap.each_tile do |tx, ty, img|
       n = layers[img]
       x0 = tx * t
       y0 = ty * t
@@ -107,6 +98,24 @@ class GLWorld
     end
     @ground_count = verts.size / 6
     @ground_vao = GLUtil.vertex_array(GLUtil.vertex_buffer(verts), [[0, 3], [1, 3]])
+  end
+
+  # Tableau de textures de tuiles (une couche par tuile), avec mipmaps.
+  def tile_array(data, count)
+    t = Config::TILE
+    tex = GLUtil.gen(:glGenTextures)
+    glBindTexture(GL_TEXTURE_2D_ARRAY, tex)
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, t, t, count, 0, GL_RGBA, GL_UNSIGNED_BYTE, data)
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    # de près, gros pixels nets ; de loin (texture réduite), moyenne lissée :
+    # sinon les traits fins (lignes de la route) scintillent en bougeant
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
+    glTexParameterf(GL_TEXTURE_2D_ARRAY, GLUtil::MAX_ANISOTROPY, 16.0)
+    glGenerateMipmap(GL_TEXTURE_2D_ARRAY)
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0)
+    tex
   end
 
   # Bâtiments + mobilier : géométrie fixe, envoyée une fois. Les images qui
@@ -122,7 +131,7 @@ class GLWorld
     }
     @dynamic = DynamicScene.new(@atlas, scenery: @scenery, crowd: @crowd, player: @player,
                                         particles: @particles, mission: @mission)
-    @world_tex = GLUtil.mipmaps(@atlas.upload, Atlas::MAX_LEVEL)
+    @world_tex, @world_glow = @atlas.upload
     @fallen_seen = 0
     @dyn_vbo = GLUtil.gen(:glGenBuffers)
     @dyn_vao = GLUtil.vertex_array(@dyn_vbo, WORLD_LAYOUT)
@@ -233,6 +242,9 @@ class GLWorld
     # On rend à Gosu un état OpenGL propre.
     glBindVertexArray(0)
     glUseProgram(0)
+    glActiveTexture(GL_TEXTURE1)
+    glBindTexture(GL_TEXTURE_2D, 0)
+    glActiveTexture(GL_TEXTURE0)
     glBindTexture(GL_TEXTURE_2D, 0)
     glDepthMask(GL_TRUE)
     glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo) if prev_fbo
@@ -245,8 +257,17 @@ class GLWorld
     @world_prog.matrix("u_camera", matrix)
     @world_prog.int("u_mode", mode == :opaque ? 0 : 1)
     @lights.apply(@world_prog)
+    bind_textures(@world_prog, GL_TEXTURE_2D, @world_tex, @world_glow)
+  end
+
+  # Image (unité 0) et texture de lumière (unité 1) d'un programme.
+  def bind_textures(prog, target, tex, glow)
+    prog.int("u_tex", 0)
+    prog.int("u_glow", 1)
+    glActiveTexture(GL_TEXTURE1)
+    glBindTexture(target, glow)
     glActiveTexture(GL_TEXTURE0)
-    glBindTexture(GL_TEXTURE_2D, @world_tex)
+    glBindTexture(target, tex)
   end
 
   def draw_static(key)

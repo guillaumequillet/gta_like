@@ -85,6 +85,32 @@ module Textures
   TREE_W = CROWN_W
   TREE_H = 36 # feuillage + tronc
 
+  # Fosse d'arbre sur le trottoir (w x h), vue de dessus : joint sombre, puis
+  # bordure de béton claire (avec son ombre côté intérieur, l'herbe est en
+  # contrebas), herbe dedans et un peu de terre au pied du tronc.
+  def tree_pit(w, h, seed)
+    rng = Random.new(seed)
+    c = Canvas.new(w, h)
+    joint  = [122, 119, 112, 255]
+    border = [210, 207, 199, 255]
+    edge   = [96, 94, 88, 255]
+    earth  = [[104, 78, 52, 255], [92, 68, 46, 255]]
+    h.times do |y|
+      w.times do |x|
+        d = [x, y, w - 1 - x, h - 1 - y].min # distance au bord
+        col = if d.zero? then joint
+              elsif d == 1 then border
+              elsif d == 2 && (x == 2 || y == 2) then edge # ombre de la bordure
+              elsif Math.hypot(x - (w - 1) / 2.0, y - (h - 1) / 2.0) < 2.6 + rng.rand
+                earth.sample(random: rng)
+              else GRASS[rng.rand < 0.6 ? 0 : rng.rand(GRASS.size)]
+              end
+        c.set(x, y, col)
+      end
+    end
+    Gosu::Image.new(c, retro: true)
+  end
+
   # Arbre entier en une image (26 x 36) : tronc avec racines et départs de
   # branches, feuillage par-dessus, contour sombre autour du tout.
   def tree_sprite(seed)

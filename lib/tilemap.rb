@@ -3,8 +3,14 @@ require_relative "city"
 
 # Sol de la ville en tuiles + collisions.
 # Chaque case a une pile d'images (base + calques : bordures, marquages),
-# dessinée par OpenGL (voir gl/gl_world.rb).
+# fusionnée en une seule tuile opaque, dessinée par OpenGL (voir
+# gl/gl_world.rb). Fusionnée, car un calque transparent fin (ligne de 1 px)
+# disparaîtrait par endroits dans les versions réduites de la texture : il
+# clignoterait au loin.
 class Tilemap
+  # Tuile fusionnée : se lit comme une image (largeur, hauteur, pixels RGBA).
+  Tile = Struct.new(:width, :height, :to_blob)
+
   attr_reader :width, :height, :city
 
   # scenery : obstacles du mobilier urbain (troncs, poteaux).
@@ -15,7 +21,8 @@ class Tilemap
     @height = city.height
     @rng = Random.new(seed)
     build_textures(seed)
-    @ground = Array.new(@height) { |ty| Array.new(@width) { |tx| ground_layers(tx, ty) } }
+    @tiles = {} # pile d'images (par identité) -> tuile fusionnée
+    @ground = Array.new(@height) { |ty| Array.new(@width) { |tx| merged(ground_layers(tx, ty)) } }
   end
 
   # Peut-on marcher sur ce point (coordonnées monde) ?
@@ -32,14 +39,34 @@ class Tilemap
   # Petits obstacles ronds proches : [[x, y, rayon], ...]
   def obstacles_near(x, y, radius) = @scenery.obstacles_near(x, y, radius)
 
-  # Chaque calque d'image du sol : (tx, ty, image Gosu). Sert au rendu OpenGL.
-  def each_ground_layer
+  # Chaque case du sol : (tx, ty, tuile). Sert au rendu OpenGL.
+  def each_tile
     @ground.each_with_index do |row, ty|
-      row.each_with_index { |layers, tx| layers.each { |img| yield tx, ty, img } }
+      row.each_with_index { |tile, tx| yield tx, ty, tile }
     end
   end
 
   private
+
+  # Les calques empilés en une seule image opaque (mêmes calques -> même tuile).
+  def merged(layers)
+    @tiles[layers.map(&:object_id)] ||= begin
+      px = layers.first.to_blob.dup
+      layers.drop(1).each do |img|
+        over = img.to_blob
+        (0...px.bytesize / 4).each do |i|
+          a = over.getbyte(i * 4 + 3)
+          next if a.zero?
+
+          3.times do |k|
+            j = i * 4 + k
+            px.setbyte(j, (over.getbyte(j) * a + px.getbyte(j) * (255 - a)) / 255)
+          end
+        end
+      end
+      Tile.new(Config::TILE, Config::TILE, px)
+    end
+  end
 
   def build_textures(seed)
     @tex = {
