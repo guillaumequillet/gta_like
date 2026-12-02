@@ -13,8 +13,6 @@ require_relative "car"
 # (croisière, virage, feu, voiture ou piéton devant, priorité à gauche).
 class Traffic
   T        = Config::TILE
-  HALF     = City::ROAD * T / 2 # demi-largeur d'une route
-  LANE     = HALF / 2           # décalage du milieu de la voie de droite
 
   CRUISE       = 100.0 # px/s (~60 km/h)
   RIGHT_TURN_V = 32.0
@@ -27,17 +25,18 @@ class Traffic
   SPAWN_MAX = 650
   DESPAWN   = 1000
 
-  DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]].freeze # nord, est, sud, ouest
-
   # Un chauffeur et son trajet vers le carrefour (kx, ky) :
-  #   dir / dir2 : direction en arrivant / en repartant ; turn : :straight, :left, :right
+  #   step / step2 : pas dans la grille en arrivant / en repartant (diagonale : (±1, ±1))
+  #   dir / dir2 : les mêmes directions en vecteurs unitaires ; turn : :straight, :left, :right
+  #   lane : voie en arrivant (0 = la plus proche du milieu, sur l'avenue 0 ou 1) ;
+  #   lane2 : voie en repartant ; exit : sortie du carrefour
   #   entry, stop : entrée du carrefour, ligne d'arrêt ; path : points de passage
   #   committed : engagé dans le carrefour (on ne s'arrête plus au feu)
   #   detour : points de dépassement restant en tête du trajet (0 = aucun)
   #   stop_wait / stop_done : arrêt marqué au STOP
   #   blocked_by_player : le joueur (à pied ou en voiture) bloque le passage
   #   *_time / *_wait : chronomètres (secondes)
-  Driver = Struct.new(:car, :dir, :kx, :ky, :turn, :dir2, :entry, :stop, :path,
+  Driver = Struct.new(:car, :dir, :kx, :ky, :turn, :dir2, :entry, :stop, :path, :step, :step2, :lane, :lane2, :exit,
                       :committed, :detour, :stop_wait, :stop_done, :blocked_by_player,
                       :lost_time, :blocked_time, :stuck_time, :honk_cd, :ped_wait,
                       keyword_init: true)
@@ -98,29 +97,61 @@ class Traffic
   def right(d) = [-d[1], d[0]]
   def left(d) = [d[1], -d[0]]
 
-  # Point d'entrée dans le carrefour pour une voiture allant dans la direction d.
-  def entry_point(kx, ky, d)
-    cx, cy = center(kx, ky)
-    r = right(d)
-    [cx - d[0] * HALF + r[0] * LANE, cy - d[1] * HALF + r[1] * LANE]
+  # Direction (vecteur unitaire) du tronçon qui part de (kx, ky) avec le pas g.
+  def unit(kx, ky, g)
+    ax, ay = center(kx, ky)
+    bx, by = center(kx + g[0], ky + g[1])
+    len = Math.hypot(bx - ax, by - ay)
+    [(bx - ax) / len, (by - ay) / len]
   end
 
-  def exit_point(kx, ky, d)
+  # Tronçon : nombre de voies par sens, et décalage (px, vers la droite du
+  # sens de marche) du milieu de la voie n° lane (0 = la plus au centre).
+  def lanes(ky, g) = @city.lanes(ky, *g)
+
+  def lane_offset(kx, ky, g, lane)
+    w = @city.road_width(kx, ky, *g)
+    m = @city.median_width(ky, *g)
+    n = lanes(ky, g)
+    m / 2.0 + (w - m) / (2.0 * n) * (lane + 0.5)
+  end
+
+  def lane_width(kx, ky, g) = (@city.road_width(kx, ky, *g) - @city.median_width(ky, *g)) / (2.0 * lanes(ky, g))
+
+  # Point d'entrée dans le carrefour (kx, ky) en arrivant avec le pas g, voie lane.
+  def entry_point(kx, ky, g, lane)
     cx, cy = center(kx, ky)
+    d = unit(kx - g[0], ky - g[1], g)
+    back = @city.entry_dist(kx, ky, -g[0], -g[1])
+    off = lane_offset(kx, ky, g, lane)
     r = right(d)
-    [cx + d[0] * HALF + r[0] * LANE, cy + d[1] * HALF + r[1] * LANE]
+    [cx - d[0] * back + r[0] * off, cy - d[1] * back + r[1] * off]
+  end
+
+  # Point de sortie du carrefour en repartant avec le pas g, voie lane.
+  def exit_point(kx, ky, g, lane)
+    cx, cy = center(kx, ky)
+    d = unit(kx, ky, g)
+    out = @city.entry_dist(kx, ky, *g)
+    off = lane_offset(kx, ky, g, lane)
+    r = right(d)
+    [cx + d[0] * out + r[0] * off, cy + d[1] * out + r[1] * off]
   end
 
   # Ligne d'arrêt : avant le passage piéton.
-  def stop_point(kx, ky, d)
-    ex, ey = entry_point(kx, ky, d)
+  def stop_point(kx, ky, g, lane)
+    ex, ey = entry_point(kx, ky, g, lane)
+    d = unit(kx - g[0], ky - g[1], g)
     [ex - d[0] * (T + 3), ey - d[1] * (T + 3)]
   end
 
-  # Courbe de Bézier (quadratique) entre deux points, pour les virages.
-  def arc(a, b, d)
-    # point de contrôle : là où se croisent les deux trajectoires droites
-    k = (b[0] - a[0]) * d[0] + (b[1] - a[1]) * d[1]
+  # Courbe de Bézier (quadratique) de a (direction d) vers b (direction d2) :
+  # le point de contrôle est là où se croisent les deux trajectoires droites.
+  def arc(a, b, d, d2)
+    det = d[0] * d2[1] - d[1] * d2[0]
+    return [b] if det.abs < 1e-6
+
+    k = ((b[0] - a[0]) * d2[1] - (b[1] - a[1]) * d2[0]) / det
     c = [a[0] + d[0] * k, a[1] + d[1] * k]
     (1..8).map do |i|
       t = i / 8.0
@@ -132,40 +163,77 @@ class Traffic
 
   # ---------------------------------------------------------- itinéraire
 
-  # Prépare l'approche du carrefour (kx, ky) en roulant dans la direction d.
-  def plan(drv, kx, ky, d)
+  # Les sorties possibles en arrivant avec la direction d : tout droit, à
+  # droite ou à gauche (pas de demi-tour ni de virage trop serré).
+  def turn_options(kx, ky, g, d)
+    @city.arms(kx, ky).filter_map do |g2|
+      next if g2 == [-g[0], -g[1]]
+
+      d2 = unit(kx, ky, g2)
+      dot = d[0] * d2[0] + d[1] * d2[1]
+      cross = d[0] * d2[1] - d[1] * d2[0]
+      next if dot < -0.3
+
+      turn = if dot > 0.85 then :straight
+             elsif cross.positive? then :right
+             else :left
+             end
+      [g2, turn]
+    end
+  end
+
+  # Prépare l'approche du carrefour (kx, ky) en arrivant avec le pas g.
+  def plan(drv, kx, ky, g)
+    d = unit(kx - g[0], ky - g[1], g)
+    drv.step = g
     drv.dir = d
     drv.kx = kx
     drv.ky = ky
-    options = []
-    options += [:straight] * 2 if @city.link?(kx, ky, *d)
-    options << :right if @city.link?(kx, ky, *right(d))
-    options << :left  if @city.link?(kx, ky, *left(d))
-    drv.turn = options.sample(random: @rng) || :straight
-    drv.dir2 = { straight: d, right: right(d), left: left(d) }[drv.turn]
-    drv.entry = entry_point(kx, ky, d)
-    drv.stop = stop_point(kx, ky, d)
+    options = turn_options(kx, ky, g, d)
+    options += options.select { |_, t| t == :straight } # tout droit : plus souvent
+    g2, turn = options.sample(random: @rng) || [g, :straight]
+    drv.turn = turn
+    drv.step2 = g2
+    drv.dir2 = unit(kx, ky, g2)
+    # voie : à droite pour tourner à droite, au centre pour tourner à gauche
+    n_in = lanes(ky, g)
+    n_out = lanes(ky, g2)
+    drv.lane = case turn
+               when :right then n_in - 1
+               when :left then 0
+               else (drv.lane || 0).clamp(0, n_in - 1)
+               end
+    drv.lane2 = case turn
+                when :right then n_out - 1
+                when :left then 0
+                else drv.lane.clamp(0, n_out - 1)
+                end
+    drv.entry = entry_point(kx, ky, g, drv.lane)
+    drv.stop = stop_point(kx, ky, g, drv.lane)
     drv.committed = false
     drv.stop_wait = 0.0
     drv.stop_done = false
 
-    out = exit_point(kx, ky, drv.dir2)
-    drv.path = if drv.turn == :straight
+    out = exit_point(kx, ky, g2, drv.lane2)
+    drv.exit = out
+    drv.path = if turn == :straight
                  [drv.entry, out]
                else
                  # Virage à droite : on l'élargit un peu (la voiture ne braque
-                 # pas assez pour un rayon de 16 px).
-                 ext = drv.turn == :right ? 8 : 0
+                 # pas assez pour un petit rayon).
+                 ext = turn == :right ? 8 : 0
+                 d2 = drv.dir2
                  a = [drv.entry[0] - d[0] * ext, drv.entry[1] - d[1] * ext]
-                 b = [out[0] + drv.dir2[0] * ext, out[1] + drv.dir2[1] * ext]
-                 [a] + arc(a, b, d)
+                 b = [out[0] + d2[0] * ext, out[1] + d2[1] * ext]
+                 [a] + arc(a, b, d, d2)
                end
   end
 
   # Arrivé à la sortie du carrefour : on vise le suivant.
   def next_leg(drv)
-    d = drv.dir2
-    plan(drv, drv.kx + d[0], drv.ky + d[1], d)
+    g = drv.step2
+    drv.lane = drv.lane2
+    plan(drv, drv.kx + g[0], drv.ky + g[1], g)
   end
 
   # --------------------------------------------------------------- conduite
@@ -226,7 +294,7 @@ class Traffic
 
     # Feu / STOP / priorité, tant qu'on n'est pas engagé dans le carrefour.
     unless drv.committed
-      axis = d[0].zero? ? :ns : :ew
+      axis = Scenery.axis_of(*drv.step)
       must_stop = false
       if @scenery.lights_at?(drv.kx, drv.ky)
         light = @scenery.intersection_state(drv.kx, drv.ky, axis)
@@ -316,7 +384,7 @@ class Traffic
 
   # La sortie du carrefour est-elle encombrée par une voiture arrêtée ?
   def exit_blocked?(drv)
-    ex, ey = exit_point(drv.kx, drv.ky, drv.dir2)
+    ex, ey = drv.exit
     d = drv.dir2
     r = right(d)
     @cars.any? do |o|
@@ -338,6 +406,13 @@ class Traffic
     d = drv.dir
     l = left(d)
     car = drv.car
+    # on se décale vers la gauche : voie d'en face, ou l'autre voie de l'avenue
+    # (vers la droite si l'on est déjà sur celle du centre)
+    pk = [drv.kx - drv.step[0], drv.ky - drv.step[1]]
+    shift = if lanes(drv.ky, drv.step) == 1 then 2 * lane_offset(*pk, drv.step, 0)
+            elsif drv.lane.zero? then -lane_width(*pk, drv.step)
+            else lane_width(*pk, drv.step)
+            end
     s_car = car.x * d[0] + car.y * d[1]
     s_obs = blocker.x * d[0] + blocker.y * d[1]
     s_stop = drv.stop[0] * d[0] + drv.stop[1] * d[1]
@@ -345,15 +420,15 @@ class Traffic
     s_obs = end_of_queue(drv, lane, s_obs) # plusieurs voitures garées à la suite
     return if [s_obs + 30, s_car + 70].max + 60 > s_stop - 10 # on se rabattrait dans le carrefour
 
-    return unless lane_clear?(drv, lane, s_car, s_obs + 120)
+    return unless lane_clear?(drv, lane, s_car, s_obs + 120, shift)
     back_end = [s_obs + 30, s_car + 70].max + 60
     return unless return_clear?(drv, lane, s_obs, back_end)
 
     # Courbe en S : décalage progressif (lissé) vers la voie d'en face, puis retour.
     smooth = ->(t) { t * t * (3 - 2 * t) }
-    out_pts = (1..5).map { |i| lane.(s_car + 12 * i, 2 * LANE * smooth.(i / 5.0)) }
+    out_pts = (1..5).map { |i| lane.(s_car + 12 * i, shift * smooth.(i / 5.0)) }
     back_start = [s_obs + 30, s_car + 70].max
-    back_pts = (1..5).map { |i| lane.(back_start + 12 * i, 2 * LANE * (1 - smooth.(i / 5.0))) }
+    back_pts = (1..5).map { |i| lane.(back_start + 12 * i, shift * (1 - smooth.(i / 5.0))) }
     points = out_pts + back_pts
     drv.path.unshift(*points)
     drv.detour = points.size
@@ -396,9 +471,9 @@ class Traffic
   end
 
   # Voie d'en face libre entre s0 et s1 (le long de notre direction) ?
-  def lane_clear?(drv, lane, s0, s1)
+  def lane_clear?(drv, lane, s0, s1, shift)
     d = drv.dir
-    ox, oy = lane.(0, 2 * LANE)
+    ox, oy = lane.(0, shift)
     l = left(d)
     @cars.none? do |o|
       next false if o.equal?(drv.car)
@@ -444,7 +519,7 @@ class Traffic
       dx = o.x - cx
       dy = o.y - cy
       dist = Math.hypot(dx, dy)
-      next true if dist < HALF + 6 # dans le carrefour
+      next true if dist < [@city.half_x(drv.kx), @city.half_y(drv.ky)].max + 6 # dans le carrefour
       next false if dist > 150 || o.speed.abs < 5
 
       dx * o.vx + dy * o.vy < 0 # s'en approche
@@ -464,7 +539,8 @@ class Traffic
 
       along = (o.x - cx) * d[0] + (o.y - cy) * d[1]   # de l'autre côté du carrefour
       side = (o.x - cx) * r[0] + (o.y - cy) * r[1]
-      along > -HALF && along < 170 && side.abs < HALF + 8
+      half = @city.road_width(drv.kx, drv.ky, *drv.step) / 2.0
+      along > -half && along < 170 && side.abs < half + 8
     end
   end
 
@@ -476,13 +552,15 @@ class Traffic
     10.times do
       kx = @rng.rand(0..@city.blocks_x)
       ky = @rng.rand(0..@city.blocks_y)
-      d = DIRS.sample(random: @rng)
-      nkx = kx + d[0]
-      nky = ky + d[1]
-      next unless @city.link?(kx, ky, *d)
+      g = @city.arms(kx, ky).sample(random: @rng)
+      next unless g
 
-      ax, ay = exit_point(kx, ky, d)
-      bx, by = stop_point(nkx, nky, d)
+      nkx = kx + g[0]
+      nky = ky + g[1]
+      lane = @rng.rand(lanes(ky, g))
+      d = unit(kx, ky, g)
+      ax, ay = exit_point(kx, ky, g, lane)
+      bx, by = stop_point(nkx, nky, g, lane)
       f = @rng.rand(0.1..0.7)
       x = ax + (bx - ax) * f
       y = ay + (by - ay) * f
@@ -499,8 +577,8 @@ class Traffic
       car.vy = d[1] * CRUISE * 0.6
       @cars << car
       drv = Driver.new(car: car, detour: 0, lost_time: 0.0, blocked_time: 0.0, stuck_time: 0.0,
-                       honk_cd: 0.0, ped_wait: 0.0)
-      plan(drv, nkx, nky, d)
+                       honk_cd: 0.0, ped_wait: 0.0, lane: lane)
+      plan(drv, nkx, nky, g)
       @drivers << drv
       return
     end

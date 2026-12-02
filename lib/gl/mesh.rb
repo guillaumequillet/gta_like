@@ -118,6 +118,26 @@ class Mesh
     flat(x0, y0, x1, y1, z1, uv, color)
   end
 
+  # Boîte tournée vers (fx, fy) (vecteur unitaire au sol), centrée en (x, y) :
+  # demi-profondeur hf (vers l'avant), demi-largeur hr. front : [uv, couleur]
+  # de la face avant ; other : les autres faces et le dessus.
+  def obox(x, y, fx, fy, hf, hr, z0, z1, front, other)
+    rx = -fy # droite, vue de devant
+    ry = fx
+    pt = ->(f, r, z) { [x + fx * f * hf + rx * r * hr, y + fy * f * hf + ry * r * hr, z] }
+    faces = [
+      [[1, -1], [1, 1], [fx, fy], front],      # avant
+      [[-1, 1], [-1, -1], [-fx, -fy], other],  # arrière
+      [[-1, -1], [1, -1], [-rx, -ry], other],  # gauche
+      [[1, 1], [-1, 1], [rx, ry], other]       # droite
+    ]
+    faces.each do |(fa, ra), (fb, rb), (nx, ny), (uv, color)|
+      quad(pt.(fa, ra, z1), pt.(fb, rb, z1), pt.(fb, rb, z0), pt.(fa, ra, z0), uv, [nx.to_f, ny.to_f, 0.0], color)
+    end
+    uv, color = other
+    quad(pt.(-1, -1, z1), pt.(-1, 1, z1), pt.(1, 1, z1), pt.(1, -1, z1), uv, UP, color)
+  end
+
   # Boîte allongée selon un axe quelconque : de "base" sur "length" pixels
   # dans la direction "axis" (vecteur unitaire 3D), section carrée de demi-côté
   # "half". "side" : un vecteur perpendiculaire à l'axe (orientation de la section).

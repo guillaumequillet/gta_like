@@ -37,15 +37,16 @@ class Game < Gosu::Window
     super(Config::WIDTH, Config::HEIGHT)
     self.caption = Config::TITLE
 
-    city = City.new(Config::BLOCKS_X, Config::BLOCKS_Y)
+    city = City.new
     @scenery = Scenery.new(city)
     @map = Tilemap.new(city, @scenery)
     t = Config::TILE
     # Départ : sur le trottoir gauche d'un pâté proche du centre.
-    start_tx, start_ty = city.block_origin(Config::BLOCKS_X / 2, Config::BLOCKS_Y / 2)
-    start_ty += City::BLOCK / 2
+    start = city.block(3, 3)
+    start_tx = start.tx
+    start_ty = start.ty + start.th / 2
     @player = Player.new(start_tx * t + t / 2, start_ty * t + t / 2)
-    @cars = parked_cars(start_tx, start_ty)
+    @cars = parked_cars(start_tx, start_ty, start.tw)
     # voitures garées sur le parking du supermarché
     city.parking.each_with_index do |(x, y, angle), i|
       @cars << Car.new(x, y, angle, Textures::CAR_COLORS[(i * 3 + 1) % Textures::CAR_COLORS.size])
@@ -237,7 +238,7 @@ class Game < Gosu::Window
 
   # Deux voitures garées de chaque côté du pâté de départ, et une
   # camionnette sur la voie descendante devant le joueur.
-  def parked_cars(start_tx, start_ty)
+  def parked_cars(start_tx, start_ty, block_w)
     t = Config::TILE
     road_x = (start_tx - City::ROAD / 2) * t # milieu de la route à gauche du trottoir
     lane = City::ROAD * t / 4                # décalage d'une voie par rapport au milieu
@@ -245,7 +246,7 @@ class Game < Gosu::Window
     [
       Car.new(road_x + lane, start_ty * t, 0, colors[0]), # voie montante
       Car.new(road_x + lane, (start_ty + 3) * t, 0, colors[1]),
-      Car.new((start_tx + City::BLOCK) * t + lane, start_ty * t, 180, colors[2]), # voie descendante
+      Car.new((start_tx + block_w) * t + lane, start_ty * t, 180, colors[2]), # voie descendante
       Car.new(road_x - lane, (start_ty - 2) * t, 180, Textures::VAN_COLORS[0], :van)
     ]
   end

@@ -5,7 +5,5 @@ module Config
   TITLE  = "GTA-like (Ruby/Gosu)"
 
   TILE = 16 # taille d'une tuile en pixels "monde"
-
-  BLOCKS_X = 7 # nombre de pâtés de maisons en largeur
-  BLOCKS_Y = 7 # ... et en hauteur
+  # (le plan de la ville, tailles des pâtés et des rues : voir City)
 end

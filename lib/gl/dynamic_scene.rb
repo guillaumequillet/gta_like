@@ -127,14 +127,20 @@ class DynamicScene
 
   # Tête de feu : boîtier sombre, la face éclairée tournée vers les voitures.
   def add_light_head(mesh, l)
-    state = @scenery.light_state(l.axis, l.offset)
+    state = @scenery.light_state(l.axis, l.offset, l.phases)
+    z0, z1 = Scenery::LIGHT_HEAD.map { |z| z + @scenery.ground_z(l.x, l.y) }
+    front = [@atlas.add(@scenery.art[:light_faces][state]), Mesh::WHITE]
+    face = Mesh::FACE_OF[[l.fx, l.fy]]
+    unless face # tourné en biais (diagonale) : boîte orientée, dessus uni
+      mesh.obox(l.x, l.y, l.fx, l.fy, 2.0, 2.5, z0, z1, front, [@white, LIGHT_DARK])
+      return
+    end
+
     wide_x = l.fx.zero?
     hx = wide_x ? 2.5 : 2.0
     hy = wide_x ? 2.0 : 2.5
-    face = Mesh::FACE_OF[[l.fx, l.fy]]
-    sides = Mesh.sides(@white, LIGHT_DARK).merge(face => [@atlas.add(@scenery.art[:light_faces][state]), Mesh::WHITE])
+    sides = Mesh.sides(@white, LIGHT_DARK).merge(face => front)
     top = [@atlas.add(@scenery.light_top(face, state)), Mesh::WHITE]
-    z0, z1 = Scenery::LIGHT_HEAD.map { |z| z + @scenery.ground_z(l.x, l.y) }
     mesh.box(l.x - hx, l.y - hy, l.x + hx, l.y + hy, z0, z1, sides, top)
   end
 

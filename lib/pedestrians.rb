@@ -304,8 +304,8 @@ class Crowd
   # Rectangle d'un pâté (trottoir compris), en pixels monde.
   def block_rect(bi, bj)
     t = Config::TILE
-    tx, ty = @city.block_origin(bi, bj)
-    [tx * t, ty * t, (tx + City::BLOCK) * t, (ty + City::BLOCK) * t]
+    b = @city.block(bi, bj)
+    [b.tx * t, b.ty * t, (b.tx + b.tw) * t, (b.ty + b.th) * t]
   end
 
   # sx, sy : côté du coin (-1 = ouest/nord, +1 = est/sud)
@@ -323,31 +323,38 @@ class Crowd
   # Traversée vers le pâté voisin, horizontalement ou verticalement.
   def cross(p)
     sx, sy = corner_sides(p.corner)
+    b = @city.block(p.bi, p.bj) # (un pâté réuni couvre plusieurs colonnes)
+    # carrefour concerné (indices dans la grille des carrefours)
+    kx = sx.positive? ? b.bi1 + 1 : b.bi0
+    ky = sy.positive? ? b.bj1 + 1 : b.bj0
+    side_x = @city.block(sx.positive? ? b.bi1 + 1 : b.bi0 - 1, p.bj)
+    side_y = @city.block(p.bi, sy.positive? ? b.bj1 + 1 : b.bj0 - 1)
     options = []
-    options << :x if @city.block?(p.bi + sx, p.bj)
-    options << :y if @city.block?(p.bi, p.bj + sy) # (pas vers la rivière)
+    options << :x if side_x&.walkable? # (pas vers la rivière, ni les pâtés de la diagonale)
+    options << :y if side_y&.walkable?
     return false if options.empty?
 
-    road = City::ROAD * Config::TILE
     x0, y0, x1, y1 = block_rect(p.bi, p.bj)
     cx = sx.positive? ? x1 : x0
     cy = sy.positive? ? y1 : y0
-    # carrefour concerné (indices dans la grille des carrefours)
-    kx = p.bi + (sx.positive? ? 1 : 0)
-    ky = p.bj + (sy.positive? ? 1 : 0)
     lane = (p.inset - 16) * 1.2 # décalage personnel sur le passage (±5 px)
 
+    t = Config::TILE
     if options.sample(random: @rng) == :x
+      road = @city.col_w(kx) * t
       y = cy - sy * (CROSSWALK + lane)
       p.path << [cx - sx * CURB, y, nil]
       p.path << [cx + sx * (road + CURB), y, [kx, ky, :ns]] # on coupe une route verticale
-      p.bi += sx
+      p.bi = side_x.bi0
+      p.bj = side_x.bj0
       p.corner = MIRROR_X[p.corner]
     else
+      road = @city.row_h(ky) * t
       x = cx - sx * (CROSSWALK + lane)
       p.path << [x, cy - sy * CURB, nil]
       p.path << [x, cy + sy * (road + CURB), [kx, ky, :ew]] # on coupe une route horizontale
-      p.bj += sy
+      p.bi = side_y.bi0
+      p.bj = side_y.bj0
       p.corner = MIRROR_Y[p.corner]
     end
     p.path << [*corner_pos(p.bi, p.bj, p.corner, p.inset), nil]
@@ -363,7 +370,7 @@ class Crowd
       tries += 1
       bi = @rng.rand(@city.blocks_x)
       bj = @rng.rand(@city.blocks_y)
-      next unless @city.block?(bi, bj)
+      next unless @city.block(bi, bj)&.walkable?
       c = @rng.rand(4)
       dir = @rng.rand < 0.5 ? 1 : -1
       inset = 16 + @rng.rand(-4.0..4.0)

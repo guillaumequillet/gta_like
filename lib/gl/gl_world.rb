@@ -7,6 +7,7 @@ require_relative "scene_lights"
 require_relative "sky_dome"
 require_relative "skid_layer"
 require_relative "car_renderer"
+require_relative "diagonal_ground"
 
 # Rendu de tout le monde du jeu en OpenGL (Gosu ne dessine que l'interface).
 #
@@ -85,6 +86,7 @@ class GLWorld
     layers = {}.compare_by_identity # image Gosu -> numéro de couche
     @tilemap.each_tile { |_, _, _, img| layers[img] ||= layers.size }
     @tilemap.each_face { |*, img| layers[img] ||= layers.size }
+    diag_tiles = @tilemap.diagonal_tiles.transform_values { |img| layers[img] ||= layers.size }
     @ground_tex = tile_array(layers.keys.map(&:to_blob).join, layers.size)
 
     verts = []
@@ -105,6 +107,9 @@ class GLWorld
     end
     @ground_count = verts.size / 6
     @ground_vao = GLUtil.vertex_array(GLUtil.vertex_buffer(verts), [[0, 3], [1, 3]])
+    diag = DiagonalGround.vertices(@city, diag_tiles)
+    @diag_count = diag.size / 6
+    @diag_vao = GLUtil.vertex_array(GLUtil.vertex_buffer(diag.empty? ? [0.0] * 6 : diag), [[0, 3], [1, 3]])
   end
 
   # Tableau de textures de tuiles (une couche par tuile), avec mipmaps.
@@ -206,6 +211,12 @@ class GLWorld
     glBindTexture(GL_TEXTURE_2D_ARRAY, @ground_tex)
     glBindVertexArray(@ground_vao)
     glDrawArrays(GL_TRIANGLES, 0, @ground_count)
+    # la diagonale, posée sur les cases (décalée vers l'œil : pas de scintillement)
+    glEnable(GL_POLYGON_OFFSET_FILL)
+    glPolygonOffset(-1.0, -4.0)
+    glBindVertexArray(@diag_vao)
+    glDrawArrays(GL_TRIANGLES, 0, @diag_count)
+    glDisable(GL_POLYGON_OFFSET_FILL)
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0)
     glDisable(GL_DEPTH_TEST)
     @skid_layer.draw(skids, matrix, @lights)

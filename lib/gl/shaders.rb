@@ -100,6 +100,10 @@ module Shaders
         vec4 ca = textureGrad(u_tex, vec3(fract(a), v_uv.z), dx, dy);
         vec4 cb = textureGrad(u_tex, vec3(fract(b), v_uv.z), dx * 1.3, dy * 1.3);
         c = max(ca, cb * 0.97); // les vaguelettes claires des deux couches
+      } else if (v_uv.x > 500.0) {
+        // diagonale : la texture suit le monde (u, v = position / 16 + 1000)
+        vec2 p = v_uv.xy - 1000.0;
+        c = textureGrad(u_tex, vec3(fract(p), v_uv.z), dFdx(p), dFdy(p));
       } else {
         c = texture(u_tex, v_uv); // tuiles opaques (calques déjà fusionnés)
       }

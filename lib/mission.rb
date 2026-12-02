@@ -38,7 +38,7 @@ class Mission
     cars << @car
     traffic.keep(@car) # ne disparaît pas quand on s'éloigne
     zx, zy, = spots.select { |sx, sy, _| Gosu.distance(sx, sy, x, y) > MIN_TRIP }.sample(random: @rng)
-    lane = City::ROAD * Config::TILE / 2.0 # largeur d'une voie
+    lane = City::ROAD * Config::TILE / 2.0 # largeur d'une voie (zones sur les rues ordinaires)
     @zone = Zone.new(zx, zy, lane / 2, ZONE_LEN / 2)
     @state = :fetch
     @hold = 0.0
@@ -115,13 +115,16 @@ class Mission
   # deux carrefours, voie de droite dans les deux sens : [x, y, angle].
   def parking_spots
     t = Config::TILE
-    lane = City::ROAD * t / 4.0
     spots = []
     (0..@city.blocks_x).each do |kx|
-      cx, = @city.intersection_center(kx, 0) # milieu de la route verticale
+      lane = @city.col_w(kx) * t / 4.0
       @city.blocks_y.times do |by|
         next unless @city.link?(kx, by, 0, 1) # pas de route au-dessus de l'eau
-        y = (by * City::PERIOD + City::ROAD + City::BLOCK / 2.0) * t
+        next if @city.block(kx - 1, by)&.kind == :cut || @city.block(kx, by)&.kind == :cut # (diagonale)
+
+        cx, y0 = @city.intersection_center(kx, by)
+        _, y1 = @city.intersection_center(kx, by + 1)
+        y = (y0 + y1) / 2
         spots << [cx + lane, y, 0]   # voie montante
         spots << [cx - lane, y, 180] # voie descendante
       end

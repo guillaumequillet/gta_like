@@ -2,7 +2,8 @@ require_relative "city"
 
 # GPS : itinéraire par les rues entre deux points de la ville.
 # Les carrefours (kx, ky) sont reliés à leurs voisins par des tronçons
-# droits (pas au-dessus de la rivière, sauf sur les ponts). On rattache le
+# droits (horizontaux, verticaux ou en diagonale ; pas au-dessus de la
+# rivière, sauf sur les ponts). On rattache le
 # départ et l'arrivée au tronçon le plus proche, puis on cherche le plus
 # court chemin entre carrefours (Dijkstra : la grille est petite).
 class Gps
@@ -11,7 +12,7 @@ class Gps
     @edges = [] # tronçons : [[kx, ky], [kx2, ky2]]
     (0..city.blocks_x).each do |kx|
       (0..city.blocks_y).each do |ky|
-        [[1, 0], [0, 1]].each do |dx, dy|
+        [[1, 0], [0, 1], [1, 1], [1, -1]].each do |dx, dy|
           @edges << [[kx, ky], [kx + dx, ky + dy]] if city.link?(kx, ky, dx, dy)
         end
       end
@@ -72,7 +73,10 @@ class Gps
     @edges.map do |a, b|
       ax, ay = node(*a)
       bx, by = node(*b)
-      p = [x.clamp([ax, bx].min, [ax, bx].max), y.clamp([ay, by].min, [ay, by].max)]
+      vx = bx - ax
+      vy = by - ay
+      t = (((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0)
+      p = [ax + vx * t, ay + vy * t]
       [dist(p, [x, y]), p, [a, b]]
     end.min_by(&:first).drop(1)
   end

@@ -5,8 +5,11 @@ généré par le code (textures, ville, sons).
 
 - Vue poursuite en 3D façon GTA 3, rendu pixel art net (basse résolution agrandie)
 - Cycle jour / nuit : lampadaires, phares, fenêtres allumées, ciel étoilé
-- Ville procédurale : bâtiments en 3D, mobilier urbain, feux tricolores,
-  trottoirs en relief
+- Ville procédurale à l'américaine : grille de rues avec des pâtés de tailles
+  variées, une avenue 2 x 2 voies à terre-plein planté, une grande diagonale
+  (pâtés coupés en triangles, petites places, carrefours à 5 et 6 branches
+  avec des feux à 3 temps), un grand parc avec son bassin
+- Bâtiments en 3D, mobilier urbain, feux tricolores, trottoirs en relief
 - Un fleuve traverse la ville : quais avec promenade et parapets, deux ponts
   de pierre à arches, eau qui coule
 - Commerces à enseigne (boulangerie, pharmacie, café...), supermarché avec
@@ -49,7 +52,7 @@ ruby main.rb
 | `lib/hud.rb`, `minimap.rb`, `compass.rb`, `gps.rb` | interface |
 | `lib/audio.rb`, `synth.rb` | sons (générés, ou remplacés par `assets/sounds/`) |
 | `lib/textures/` | toutes les images, dessinées pixel par pixel, par thème |
-| `lib/gl/` | rendu OpenGL : `gl_world.rb` (ordre de dessin), `shaders.rb`, géométrie fixe (`world_mesh.rb`) et de chaque image (`dynamic_scene.rb`), ciel, voitures, traces, lumières |
+| `lib/gl/` | rendu OpenGL : `gl_world.rb` (ordre de dessin), `shaders.rb`, géométrie fixe (`world_mesh.rb`, `diagonal_ground.rb`) et de chaque image (`dynamic_scene.rb`), ciel, voitures, traces, lumières |
 
 ## Outils
 

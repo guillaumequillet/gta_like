@@ -63,9 +63,9 @@ module Textures
   end
 
   # Ligne médiane en pointillés, collée au bord indiqué de la tuile.
-  def lane_dash(side)
+  def lane_dash(side, white: false)
     c = Canvas.new(T, T)
-    col = [214, 190, 80, 255]
+    col = white ? [222, 222, 214, 255] : [214, 190, 80, 255]
     (4..11).each do |i|
       case side
       when :left   then c.set(0, i, col)

@@ -113,7 +113,8 @@ class WorldMesh
   # Pavé collé au mur : départ (x, y) sur le mur, longueur "len" le long de
   # (ux, uy), avancée "depth" selon la normale, de z0 à z1. Faces : devant,
   # dessus, dessous, deux côtés (pas l'arrière, contre le mur).
-  def slab(x, y, ux, uy, len, nx, ny, depth, z0, z1, color)
+  # front: false : sans la face avant (une image y est posée à la place).
+  def slab(x, y, ux, uy, len, nx, ny, depth, z0, z1, color, front: true)
     a = [x, y]
     b = [x + ux * len, y + uy * len]
     fa = [a[0] + nx * depth, a[1] + ny * depth]
@@ -121,7 +122,7 @@ class WorldMesh
     uv = @white
     up = Mesh::UP
     q = ->(p0, p1, p2, p3, n) { @opaque.quad(p0, p1, p2, p3, uv, n, color) }
-    q.([*fa, z1], [*fb, z1], [*fb, z0], [*fa, z0], [nx, ny, 0.0])                 # devant
+    q.([*fa, z1], [*fb, z1], [*fb, z0], [*fa, z0], [nx, ny, 0.0]) if front        # devant
     q.([*a, z1], [*b, z1], [*fb, z1], [*fa, z1], up)                              # dessus
     q.([*fa, z0], [*fb, z0], [*b, z0], [*a, z0], [0.0, 0.0, -1.0])                # dessous
     q.([*a, z1], [*fa, z1], [*fa, z0], [*a, z0], [-ux, -uy, 0.0])                 # côté gauche
@@ -236,6 +237,11 @@ class WorldMesh
     cube(x, y, 1.0, 1.0, 0, h, POLE)
     hx = x + l.dx * Scenery::ARM_LEN
     hy = y + l.dy * Scenery::ARM_LEN
+    unless Mesh::FACE_OF[[l.dx, l.dy]] # en biais (diagonale) : bras et tête orientés
+      @opaque.beam([x, y, h - 0.8], [l.dx, l.dy, 0.0], Scenery::ARM_LEN, 0.8, [-l.dy, l.dx, 0.0], @white, POLE_DARK)
+      @opaque.obox(hx, hy, l.dx, l.dy, 2.0, 3.0, h - 2.5, h + 0.5, [@white, BULB], [@white, HEAD])
+      return
+    end
     @opaque.box([x, hx].min - 0.8, [y, hy].min - 0.8, [x, hx].max + 0.8, [y, hy].max + 0.8,
                 h - 1.6, h, Mesh.sides(@white, POLE_DARK), [@white, POLE_DARK])
     # tête : 6 de long dans le sens de la route, 4 de large
@@ -327,7 +333,7 @@ class WorldMesh
 
   # ------------------------------------------------------------ enseignes
 
-  SIGN_DEPTH = 1.2 # l'enseigne sort du mur
+  SIGN_DEPTH = 2.0 # l'enseigne sort du mur (plus que les appuis de fenêtre)
 
   # Enseigne : un bandeau en relief sur la façade, le dessin sur le devant.
   def add_shop_sign(sg)
@@ -336,8 +342,8 @@ class WorldMesh
     ux = (sg.bx - sg.ax) / len
     uy = (sg.by - sg.ay) / len
     edge = Mesh.rgba(Textures.shade(sg.img.to_blob.unpack("C4"), -40))
-    slab(sg.ax, sg.ay, ux, uy, len, nx, ny, SIGN_DEPTH, sg.z0, sg.z1, edge)
-    d = SIGN_DEPTH + 0.02
+    slab(sg.ax, sg.ay, ux, uy, len, nx, ny, SIGN_DEPTH, sg.z0, sg.z1, edge, front: false)
+    d = SIGN_DEPTH
     @opaque.quad([sg.ax + nx * d, sg.ay + ny * d, sg.z1], [sg.bx + nx * d, sg.by + ny * d, sg.z1],
                  [sg.bx + nx * d, sg.by + ny * d, sg.z0], [sg.ax + nx * d, sg.ay + ny * d, sg.z0],
                  @atlas.add(sg.img), Mesh::NORMALS[sg.side])

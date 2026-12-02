@@ -74,6 +74,14 @@ class Tilemap
     end
   end
 
+  # Tuiles de la diagonale (dessinée à part, droite, par-dessus les cases) :
+  # chaussée, trottoir, face de la bordure.
+  def diagonal_tiles
+    @diagonal_tiles ||= { road: merged([@tex[:asphalt][0]]), walk: merged([@tex[:sidewalk][0]]),
+                          curb: merged([@tex[:curb_face][true]]),
+                          paint: merged([Canvas.new(Config::TILE, Config::TILE, [214, 190, 80, 255]).to_image]) }
+  end
+
   private
 
   # Les calques empilés en une seule image opaque (mêmes calques -> même tuile).
@@ -105,6 +113,7 @@ class Tilemap
       cross_v:   Textures.crosswalk(true, seed + 400),
       cross_h:   Textures.crosswalk(false, seed + 401),
       dash:      %i[left right top bottom].to_h { |s| [s, Textures.lane_dash(s)] },
+      white_dash: %i[left right top bottom].to_h { |s| [s, Textures.lane_dash(s, white: true)] },
       curb:      %i[left right top bottom].to_h { |s| [s, Textures.curb(s)] },
       water:     Array.new(4) { |i| Textures.water(seed + 500 + i) },
       lot:       Array.new(3) { |i| Textures.lot(seed + 600 + i) },
@@ -138,6 +147,7 @@ class Tilemap
     case @city.kind(tx, ty)
     when :road     then road_layers(tx, ty)
     when :park     then [@rng.rand < 0.08 ? pick(:flowers) : pick(:grass)]
+    when :median   then curbs([pick(:grass)], tx, ty)
     when :water    then [pick(:water)]
     when :plaza    then [pick(:plaza)]
     when :lot
@@ -149,37 +159,49 @@ class Tilemap
     end
   end
 
+  # Marquages : passages piétons au bout des tronçons (contre les
+  # carrefours), ligne jaune au milieu, et sur l'avenue des pointillés blancs
+  # entre les deux voies de chaque sens. (Carrefours et diagonale : asphalte nu.)
   def road_layers(tx, ty)
     layers = [pick(:asphalt)]
-    vertical   = @city.vertical_road?(tx, ty)
-    horizontal = @city.horizontal_road?(tx, ty)
-    return layers if vertical && horizontal # carrefour : asphalte nu
+    kx = @city.col_at(tx)
+    ky = @city.row_at(ty)
+    return layers if kx.nil? == ky.nil?
 
-    p = City::PERIOD
-    if vertical
-      local = ty % p # position le long de la route
-      if local == City::ROAD || local == p - 1
+    if kx # route verticale
+      if @city.row_at(ty - 1) || @city.row_at(ty + 1)
         layers << @tex[:cross_v]
       else
-        lane = tx % p
-        layers << @tex[:dash][:right] if lane == City::ROAD / 2 - 1 # ligne au milieu
-        layers << @tex[:dash][:left]  if lane == City::ROAD / 2
+        lane_marks(layers, tx - @city.col_x(kx), @city.col_w(kx), %i[right left])
       end
+    elsif @city.col_at(tx - 1) || @city.col_at(tx + 1)
+      layers << @tex[:cross_h]
     else
-      local = tx % p
-      if local == City::ROAD || local == p - 1
-        layers << @tex[:cross_h]
-      else
-        lane = ty % p
-        layers << @tex[:dash][:bottom] if lane == City::ROAD / 2 - 1
-        layers << @tex[:dash][:top]    if lane == City::ROAD / 2
-      end
+      lane_marks(layers, ty - @city.row_y(ky), @city.row_h(ky), %i[bottom top])
     end
     layers
   end
 
-  def sidewalk_layers(tx, ty)
-    layers = [pick(:sidewalk)]
+  # Ligne du milieu (sauf s'il y a un terre-plein) et séparation des voies
+  # de l'avenue. sides : [bord vers les numéros croissants, bord opposé].
+  def lane_marks(layers, i, w, sides)
+    after, before = sides
+    if w == City::ROAD
+      layers << @tex[:dash][after] if i == w / 2 - 1
+      layers << @tex[:dash][before] if i == w / 2
+    else # avenue : 3 + 3 cases, terre-plein, 3 + 3 cases
+      lane = (w - City::MEDIAN) / 4
+      [lane, w - lane].each do |edge|
+        layers << @tex[:white_dash][after] if i == edge - 1
+        layers << @tex[:white_dash][before] if i == edge
+      end
+    end
+  end
+
+  def sidewalk_layers(tx, ty) = curbs([pick(:sidewalk)], tx, ty)
+
+  # Arête claire de la bordure, du côté de la route.
+  def curbs(layers, tx, ty)
     layers << @tex[:curb][:left]   if @city.road?(tx - 1, ty)
     layers << @tex[:curb][:right]  if @city.road?(tx + 1, ty)
     layers << @tex[:curb][:top]    if @city.road?(tx, ty - 1)
