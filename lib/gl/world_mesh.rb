@@ -21,6 +21,7 @@ class WorldMesh
 
   def initialize(atlas, buildings, scenery, city)
     @atlas = atlas
+    @city = city
     @opaque = Mesh.new
     @ground_alpha = Mesh.new
     @roof_alpha = Mesh.new
@@ -30,6 +31,7 @@ class WorldMesh
     buildings.entries.each { |e| add_building(e) }
     city.buildings.each { |b| add_building_shadow(b) }
     scenery.items.each { |it| add_scenery(it, scenery) }
+    add_parapets
   end
 
   private
@@ -78,6 +80,9 @@ class WorldMesh
     e.roof.each do |wx, wy, layers|
       layers.each { |img| @opaque.flat(wx, wy, wx + t, wy + t, e.height, @atlas.add(img)) }
     end
+
+    e.signs.each { |sg| add_shop_sign(sg) }
+    add_helipad(e) if e.building.style == :hospital
 
     e.props.each do |p|
       base = e.height
@@ -150,7 +155,8 @@ class WorldMesh
     # ombre du store sur le trottoir, devant la vitrine
     sx = nx * (AWNING_OUT + 3)
     sy = ny * (AWNING_OUT + 3)
-    @ground_alpha.quad([w.ax, w.ay, 0], [w.bx, w.by, 0], [w.bx + sx, w.by + sy, 0], [w.ax + sx, w.ay + sy, 0],
+    z = City::CURB_H
+    @ground_alpha.quad([w.ax, w.ay, z], [w.bx, w.by, z], [w.bx + sx, w.by + sy, z], [w.ax + sx, w.ay + sy, z],
                        @white, Mesh::UP, AWNING_SHADOW)
   end
 
@@ -167,7 +173,7 @@ class WorldMesh
     w = BASE_WIDTH
     [[x0 - w, y0 - w, x1 + w, y0], [x0 - w, y1, x1 + w, y1 + w],
      [x0 - w, y0, x0, y1], [x1, y0, x1 + w, y1]].each do |ax, ay, bx, by|
-      @ground_alpha.flat(ax, ay, bx, by, 0, @white, BASE_SHADOW)
+      @ground_alpha.flat(ax, ay, bx, by, City::CURB_H, @white, BASE_SHADOW)
     end
   end
 
@@ -178,17 +184,26 @@ class WorldMesh
 
   # -------------------------------------------------------------- mobilier
 
+  # Chaque objet est construit au niveau 0, puis monté à la hauteur du sol
+  # sous lui (trottoir surélevé).
   def add_scenery(it, sc)
     o0 = @opaque.count
     g0 = @ground_alpha.count
     case it
-    when Scenery::Tree  then add_tree(it, sc)
-    when Scenery::Lamp  then add_lamp(it, sc)
-    when Scenery::Bench then add_bench(it, sc)
-    when Scenery::Booth then add_booth(it, sc)
-    when Scenery::Light then add_light_pole(it)
-    when Scenery::Sign  then add_sign(it, sc)
+    when Scenery::Tree   then add_tree(it, sc)
+    when Scenery::Lamp   then add_lamp(it, sc)
+    when Scenery::Bench  then add_bench(it, sc)
+    when Scenery::Booth  then add_booth(it, sc)
+    when Scenery::Light  then add_light_pole(it)
+    when Scenery::Sign   then add_sign(it, sc)
+    when Scenery::Island then add_island(it)
+    when Scenery::Pump   then add_pump(it)
+    when Scenery::Canopy then add_canopy(it)
+    when Scenery::Totem  then add_totem(it)
     end
+    z = @city.ground_z(it.x, it.y)
+    @opaque.lift(o0, z)
+    @ground_alpha.lift(g0, z)
     @ranges[it] = { opaque: [o0, @opaque.count - o0], ground: [g0, @ground_alpha.count - g0] }
   end
 
@@ -308,5 +323,122 @@ class WorldMesh
       @opaque.quad([cx - hx, cy - hy, z0 + w], [cx + hx, cy + hy, z0 + w], [cx + hx, cy + hy, z0], [cx - hx, cy - hy, z0],
                    @atlas.add(plates[side]), [s.fx * dir.to_f, s.fy * dir.to_f, 0.0])
     end
+  end
+
+  # ------------------------------------------------------------ enseignes
+
+  SIGN_DEPTH = 1.2 # l'enseigne sort du mur
+
+  # Enseigne : un bandeau en relief sur la façade, le dessin sur le devant.
+  def add_shop_sign(sg)
+    nx, ny, = Mesh::NORMALS[sg.side]
+    len = Math.hypot(sg.bx - sg.ax, sg.by - sg.ay)
+    ux = (sg.bx - sg.ax) / len
+    uy = (sg.by - sg.ay) / len
+    edge = Mesh.rgba(Textures.shade(sg.img.to_blob.unpack("C4"), -40))
+    slab(sg.ax, sg.ay, ux, uy, len, nx, ny, SIGN_DEPTH, sg.z0, sg.z1, edge)
+    d = SIGN_DEPTH + 0.02
+    @opaque.quad([sg.ax + nx * d, sg.ay + ny * d, sg.z1], [sg.bx + nx * d, sg.by + ny * d, sg.z1],
+                 [sg.bx + nx * d, sg.by + ny * d, sg.z0], [sg.ax + nx * d, sg.ay + ny * d, sg.z0],
+                 @atlas.add(sg.img), Mesh::NORMALS[sg.side])
+  end
+
+  # Hélisurface au milieu du toit de l'hôpital (posée sur le toit, transparente
+  # autour du cercle).
+  def add_helipad(e)
+    b = e.building
+    t = Config::TILE
+    n = ([b.tw, b.th].min - 2) * t
+    cx = (b.tx + b.tw / 2.0) * t
+    cy = (b.ty + b.th / 2.0) * t
+    @roof_alpha.flat(cx - n / 2.0, cy - n / 2.0, cx + n / 2.0, cy + n / 2.0, e.height + 0.05,
+                     @atlas.add(Textures.helipad(n)))
+  end
+
+  # ----------------------------------------------------------------- quais
+
+  PARAPET_H = 6.0
+  PARAPET_W = 2.0
+  PARAPET = Mesh.rgba([176, 166, 142]).freeze
+  PARAPET_TOP = Mesh.rgba([204, 196, 176]).freeze
+
+  # Parapet de pierre au bord de l'eau (quais et ponts), du côté de la terre.
+  def add_parapets
+    t = Config::TILE
+    w = PARAPET_W
+    sides = Mesh.sides(@white, PARAPET)
+    top = [@white, PARAPET_TOP]
+    @city.height.times do |ty|
+      @city.width.times do |tx|
+        next if @city.water?(tx, ty) || @city.kind(tx, ty) == :outside
+
+        z = @city.height_at(tx, ty)
+        x0 = tx * t
+        y0 = ty * t
+        x1 = x0 + t
+        y1 = y0 + t
+        @opaque.box(x0, y0, x1, y0 + w, z, z + PARAPET_H, sides, top) if @city.water?(tx, ty - 1)
+        @opaque.box(x0, y1 - w, x1, y1, z, z + PARAPET_H, sides, top) if @city.water?(tx, ty + 1)
+        @opaque.box(x0, y0, x0 + w, y1, z, z + PARAPET_H, sides, top) if @city.water?(tx - 1, ty)
+        @opaque.box(x1 - w, y0, x1, y1, z, z + PARAPET_H, sides, top) if @city.water?(tx + 1, ty)
+      end
+    end
+  end
+
+  # ------------------------------------------------------- station-service
+
+  ISLAND = Mesh.rgba([150, 152, 150]).freeze
+  ISLAND_TOP = Mesh.rgba([182, 184, 180]).freeze
+  PILLAR = Mesh.rgba([214, 216, 220]).freeze
+  STATION_BLUE = Mesh.rgba(Textures::STATION_BLUE).freeze
+
+  # Îlot : bordure surélevée, avec au milieu le pilier qui porte l'auvent.
+  def add_island(i)
+    round_shadow((i.x0 + i.x1) / 2, (i.y0 + i.y1) / 2, i.x1 - i.x0 + 6, 12)
+    @opaque.box(i.x0, i.y0, i.x1, i.y1, 0, 2.5, Mesh.sides(@white, ISLAND), [@white, ISLAND_TOP])
+    cx = (i.x0 + i.x1) / 2
+    cy = (i.y0 + i.y1) / 2
+    cube(cx, cy, 2.5, 2.5, 2.5, Scenery::CANOPY_Z[0], PILLAR)
+    cube(cx, cy, 2.6, 2.6, 2.5, 7.0, STATION_BLUE) # bas du pilier aux couleurs de la station
+  end
+
+  # Pompe : une borne, la face (écran, pistolet) tournée vers chaque voie.
+  def add_pump(pm)
+    face = @atlas.add(@pump_face ||= Textures.pump_face)
+    body = Mesh.rgba([228, 230, 232])
+    sides = Mesh.sides(@white, body).merge(north: [face, Mesh::WHITE], south: [face, Mesh::WHITE])
+    @opaque.box(pm.x - 3, pm.y - 2, pm.x + 3, pm.y + 2, 2.5, 15.5, sides, [@white, STATION_BLUE])
+  end
+
+  # Auvent : grand toit plat sur les piliers, bandeau bleu "STATION" tout
+  # autour, dessous clair avec ses panneaux lumineux.
+  def add_canopy(c)
+    z0, z1 = Scenery::CANOPY_Z
+    w = c.x1 - c.x0
+    h = c.y1 - c.y0
+    long = @atlas.add(Textures.canopy_band(w.round))
+    short = @atlas.add(Textures.canopy_band(h.round, nil))
+    roof = Mesh.rgba([170, 172, 176])
+    sides = { north: [long, Mesh::WHITE], south: [long, Mesh::WHITE],
+              west: [short, Mesh::WHITE], east: [short, Mesh::WHITE] }
+    @opaque.box(c.x0, c.y0, c.x1, c.y1, z0, z1 + 3, sides, [@white, roof])
+    under = @atlas.add(Textures.canopy_under(w.round, h.round))
+    @opaque.quad([c.x0, c.y1, z0], [c.x1, c.y1, z0], [c.x1, c.y0, z0], [c.x0, c.y0, z0], under, [0.0, 0.0, -1.0])
+    # ombre de l'auvent sur la cour
+    @ground_alpha.flat(c.x0 + 4, c.y0 + 6, c.x1 + 4, c.y1 + 6, 0, @white, [0.0, 0.0, 0.0, 34 / 255.0])
+  end
+
+  # Totem des prix : poteau large, prix des deux côtés.
+  def add_totem(tm)
+    face = @atlas.add(@totem_face ||= Textures.totem_face)
+    round_shadow(tm.x, tm.y, 18, 8)
+    hx = tm.fx.zero? ? 6.5 : 1.5
+    hy = tm.fx.zero? ? 1.5 : 6.5
+    dark = Mesh.rgba([40, 42, 48])
+    front = Mesh::FACE_OF[[tm.fx, tm.fy]]
+    back = Mesh::FACE_OF[[-tm.fx, -tm.fy]]
+    sides = Mesh.sides(@white, dark).merge(front => [face, Mesh::WHITE], back => [face, Mesh::WHITE])
+    cube(tm.x, tm.y, hx * 0.4, hy * 0.4, 0, 6, dark) # pied
+    @opaque.box(tm.x - hx, tm.y - hy, tm.x + hx, tm.y + hy, 6, 40, sides, [@white, STATION_BLUE])
   end
 end

@@ -22,6 +22,7 @@ class SceneLights
 
   def initialize(scenery)
     @street_lamps = scenery.items.select { |it| it.is_a?(Scenery::Lamp) }
+    @fixed = scenery.glow_points # lumières fixes (auvent de la station)
   end
 
   def update(camera, cars, day)
@@ -37,6 +38,7 @@ class SceneLights
 
     # voitures en feu : elles éclairent autour d'elles
     cars.select(&:burning?).first(4).each { |c| @lamps.push(c.x, c.y, 12.0, 70.0) }
+    @fixed.each { |x, y, z, r| @lamps.push(x, y, z, r) if camera.sees?(x, y, r) }
     add_street_lamps(camera)
     add_headlights(camera, cars)
   end

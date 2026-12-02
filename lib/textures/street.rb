@@ -108,7 +108,7 @@ module Textures
         c.set(x, y, col)
       end
     end
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Arbre entier en une image (26 x 36) : tronc avec racines et départs de
@@ -141,7 +141,7 @@ module Textures
       end
     end
     outline(c, [*pal[0].map { |v| (v * 0.55).round }, 255])
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Banc "carré" : des pavés tout simples, avec des planches dessinées.
@@ -163,7 +163,7 @@ module Textures
         c.set(x, y, col)
       end
     end
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   def bench_parts = { seat: bench_planks(16, 5), back: bench_planks(16, 6) }
@@ -184,7 +184,7 @@ module Textures
       y0 = 1 + i * 3
       (1..3).each { |x| (y0..y0 + 1).each { |y| c.set(x, y, [*col, 255]) } }
     end
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Dessus d'un feu : couvercle sombre, sans lumière (face_side et state
@@ -193,7 +193,7 @@ module Textures
     w, h = %i[north south].include?(face_side) ? [5, 4] : [4, 5]
     c = Canvas.new(w, h)
     h.times { |y| w.times { |x| c.set(x, y, [46, 48, 50, 255]) } }
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Tête de lampadaire, vue de dessus, orientée vers le HAUT (vers la route).
@@ -204,7 +204,7 @@ module Textures
     c.set(2, 1, [250, 236, 170, 255]) # un reflet de l'ampoule
     c.set(3, 1, [250, 236, 170, 255])
     outline(c, [40, 42, 46, 255])
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Côté de la plaque : le STOP est plus grand (pour écrire "STOP").
@@ -224,7 +224,7 @@ module Textures
       (n / 3..n - n / 3).each { |y| c.set(cx - 1, y, [96, 100, 106, 255]); c.set(cx, y, [96, 100, 106, 255]) }
     end
     outline(c, [20, 20, 24, 255])
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Pixels (x, y) de la plaque selon sa forme.
@@ -301,7 +301,7 @@ module Textures
     c.set(6, 9, [40, 40, 46, 255])                             # fente à pièces
     shade_rect = shade(PHONE_METAL, -30)
     (0..7).each { |x| c.set(x, 2, shade_rect) }               # bas de la plaque
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Panneau latéral (6 x 13) : bleu, liseré clair, pictogramme de combiné.
@@ -311,7 +311,7 @@ module Textures
     (0..5).each { |x| c.set(x, 1, shade(PHONE_BLUE, 30)) }
     [[1, 5], [2, 4], [3, 4], [4, 5], [1, 6], [4, 6]].each { |x, y| c.set(x, y, light) } # combiné
     (0..5).each { |x| c.set(x, 12, shade(PHONE_BLUE, -35)) }
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Dessus de l'auvent (10 x 6).
@@ -319,6 +319,6 @@ module Textures
     c = Canvas.new(10, 6, shade(PHONE_BLUE, -10))
     (1..8).each { |x| c.set(x, 1, shade(PHONE_BLUE, 20)) }
     outline_rect(c, shade(PHONE_BLUE, -50))
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 end

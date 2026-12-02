@@ -8,7 +8,10 @@ module Textures
     brick:    [150, 84, 64, 255],
     beige:    [194, 174, 138, 255],
     slate:    [92, 106, 128, 255],
-    copper:   [92, 138, 118, 255]
+    copper:   [92, 138, 118, 255],
+    hospital: [176, 178, 180, 255],
+    market:   [150, 152, 156, 255],
+    kiosk:    [200, 200, 196, 255]
   }.freeze
 
   # Une tuile de toit. edges = côtés qui touchent le bord du bâtiment
@@ -44,7 +47,10 @@ module Textures
     brick:    [146, 70, 50, 255],
     beige:    [212, 192, 152, 255],
     slate:    [112, 122, 138, 255],
-    copper:   [176, 166, 146, 255]
+    copper:   [176, 166, 146, 255],
+    hospital: [222, 224, 220, 255],
+    market:   [196, 190, 176, 255],
+    kiosk:    [226, 226, 220, 255]
   }.freeze
 
   # Fenêtres de chaque style : plages horizontales [x0, x1] et verticale [y0, y1]
@@ -55,7 +61,10 @@ module Textures
     brick:    [[[2, 6], [9, 13]], [5, 18]],  # deux fenêtres hautes et étroites
     beige:    [[[3, 12]], [6, 17]],          # une fenêtre avec rebord
     slate:    [[[0, 15]], [2, 21]],          # mur-rideau de bureaux
-    copper:   [[[2, 6], [9, 13]], [7, 17]]
+    copper:   [[[2, 6], [9, 13]], [7, 17]],
+    hospital: [[[1, 14]], [7, 15]],          # bandeaux vitrés réguliers
+    market:   [[[1, 14]], [7, 16]],
+    kiosk:    [[[1, 14]], [7, 16]]
   }.freeze
 
   # Un étage de façade (16 x FLOOR), vu de face.
@@ -112,7 +121,7 @@ module Textures
         [5, 10].each { |x| (y0..y1).each { |y| c.set(x, y, frame) } }
       end
     end
-    Gosu::Image.new(c, retro: true, tileable: true) # tileable : pas de joint entre deux morceaux
+    c.to_image # tileable : pas de joint entre deux morceaux
   end
 
   AWNING_COLORS = [[190, 50, 50, 255], [40, 110, 160, 255], [60, 140, 70, 255], [200, 150, 40, 255]].freeze
@@ -128,14 +137,14 @@ module Textures
         c.set(x, y, shade(col, -4 * y))
       end
     end
-    Gosu::Image.new(c, retro: true, tileable: true)
+    c.to_image
   end
 
   # Bord avant du store (16 x 3) : simple bande rayée, un peu plus sombre.
   def awning_edge(color)
     c = Canvas.new(T, 3)
     3.times { |y| T.times { |x| c.set(x, y, shade((x / 2).even? ? color : AWNING_WHITE, -30)) } }
-    Gosu::Image.new(c, retro: true, tileable: true)
+    c.to_image
   end
 
   # Reliefs d'un étage de façade (en pixels de la texture 16 x FLOOR) :
@@ -223,6 +232,6 @@ module Textures
     # contour légèrement plus sombre
     w.times { |x| c.set(x, 0, shade(base, -40)); c.set(x, h - 1, shade(base, -40)) }
     h.times { |y| c.set(0, y, shade(base, -40)); c.set(w - 1, y, shade(base, -40)) }
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 end

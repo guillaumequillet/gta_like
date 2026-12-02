@@ -29,14 +29,27 @@ class Mesh
   def count = @data.size / FLOATS
   def empty? = @data.empty?
 
+  # Monte de dz tous les sommets ajoutés depuis le n° "first".
+  def lift(first, dz)
+    return if dz.zero?
+
+    (first...count).each { |i| @data[i * FLOATS + 2] += dz }
+  end
+
   # Quadrilatère : p0, p1 en haut de l'image, p2, p3 en bas.
   # c_top / c_bottom : couleurs des sommets du haut / du bas (dégradé possible).
+  # (tout d'un seul push : c'est la boucle la plus appelée du chargement)
   def quad(p0, p1, p2, p3, uv, normal, c_top = WHITE, c_bottom = c_top)
     u0, v0, u1, v1 = uv
-    [[p0, u0, v0, c_top], [p1, u1, v0, c_top], [p2, u1, v1, c_bottom],
-     [p0, u0, v0, c_top], [p2, u1, v1, c_bottom], [p3, u0, v1, c_bottom]].each do |p, u, v, c|
-      @data.push(p[0], p[1], p[2], u, v, normal[0], normal[1], normal[2], c[0], c[1], c[2], c[3])
-    end
+    nx, ny, nz = normal
+    tr, tg, tb, ta = c_top
+    br, bg, bb, ba = c_bottom
+    @data.push(p0[0], p0[1], p0[2], u0, v0, nx, ny, nz, tr, tg, tb, ta,
+               p1[0], p1[1], p1[2], u1, v0, nx, ny, nz, tr, tg, tb, ta,
+               p2[0], p2[1], p2[2], u1, v1, nx, ny, nz, br, bg, bb, ba,
+               p0[0], p0[1], p0[2], u0, v0, nx, ny, nz, tr, tg, tb, ta,
+               p2[0], p2[1], p2[2], u1, v1, nx, ny, nz, br, bg, bb, ba,
+               p3[0], p3[1], p3[2], u0, v1, nx, ny, nz, br, bg, bb, ba)
   end
 
   # Rectangle horizontal à la hauteur z (haut de l'image vers le nord).

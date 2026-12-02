@@ -70,6 +70,6 @@ module Textures
         c.set(x, y, shade([*rgb, 255], light.round))
       end
     end
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 end

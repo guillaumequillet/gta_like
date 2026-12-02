@@ -46,6 +46,10 @@ class Game < Gosu::Window
     start_ty += City::BLOCK / 2
     @player = Player.new(start_tx * t + t / 2, start_ty * t + t / 2)
     @cars = parked_cars(start_tx, start_ty)
+    # voitures garées sur le parking du supermarché
+    city.parking.each_with_index do |(x, y, angle), i|
+      @cars << Car.new(x, y, angle, Textures::CAR_COLORS[(i * 3 + 1) % Textures::CAR_COLORS.size])
+    end
     @driving = nil # la voiture conduite, ou nil à pied
     @skids = SkidMarks.new
     @crowd = Crowd.new(city, @scenery)

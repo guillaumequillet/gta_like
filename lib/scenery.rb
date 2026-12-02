@@ -17,6 +17,18 @@ class Scenery
   # Panneau : (fx, fy) direction vers laquelle il est tourné ; kind : :stop,
   # :crossing (passage piétons) ou :limit50
   Sign  = Struct.new(:x, :y, :fx, :fy, :kind, :fallen, :fall_t)
+  # Station-service : îlot (bordure surélevée, rectangle en px) avec son
+  # pilier, pompe à essence, auvent (rectangle), totem des prix tourné vers (fx, fy).
+  Island = Struct.new(:x0, :y0, :x1, :y1) do
+    def x = (x0 + x1) / 2.0 # centre
+    def y = (y0 + y1) / 2.0
+  end
+  Pump   = Struct.new(:x, :y)
+  Canopy = Struct.new(:x0, :y0, :x1, :y1) do
+    def x = (x0 + x1) / 2.0
+    def y = (y0 + y1) / 2.0
+  end
+  Totem  = Struct.new(:x, :y, :fx, :fy)
 
   FALL_TIME = 0.6 # durée de la chute d'un poteau arraché (secondes)
 
@@ -42,9 +54,11 @@ class Scenery
   LIGHT_POLE_H = 18.0
   LIGHT_HEAD = [18.0, 28.0] # hauteur bas / haut du boîtier
   SIGN_POLE = 12.0 # hauteur du bas de la plaque des panneaux
+  CANOPY_Z = [26.0, 30.0] # auvent de la station : dessous / dessus
 
   attr_reader :fallen_list # tous les poteaux arrachés depuis le début (pour OpenGL)
   attr_reader :items, :broken # broken : [[x, y]] poteaux arrachés à cette image (son)
+  attr_reader :glow_points # lumières fixes de la nuit (auvents) : [x, y, z, portée]
 
   def initialize(city, seed: 1234)
     @city = city
@@ -66,10 +80,17 @@ class Scenery
     @obstacles = Hash.new { |h, k| h[k] = [] } # case -> [[x, y, rayon, objet], ...]
     @broken = []
     @fallen_list = []
+    @glow_points = []
     place_street_furniture
+    place_quays
     place_traffic_lights
     place_parks
+    place_stations
+    place_plazas
   end
+
+  # Hauteur du sol en un point (trottoirs surélevés).
+  def ground_z(x, y) = @city.ground_z(x, y)
 
   # Images du mobilier (pour le rendu OpenGL).
   def art
@@ -88,17 +109,18 @@ class Scenery
     @tree_sprites + [@lamp_head] + @light_faces.values + tops + @sign_plates.values.flat_map(&:values)
   end
 
-  # Carrefours de la route qui fait le tour de la ville : pas de feux.
-  # Ceux en T ont un STOP pour la rue qui arrive (l'autre axe a la priorité).
-  def ring?(kx, ky) = kx.zero? || ky.zero? || kx == @city.blocks_x || ky == @city.blocks_y
-  def corner?(kx, ky) = [0, @city.blocks_x].include?(kx) && [0, @city.blocks_y].include?(ky)
-  def lights_at?(kx, ky) = !ring?(kx, ky)
+  # Feux aux carrefours à quatre branches. Aux carrefours en T (tour de la
+  # ville, quais), un STOP pour la rue qui arrive (l'autre axe a la
+  # priorité) ; rien dans les virages (deux branches).
+  def lights_at?(kx, ky) = @city.arms(kx, ky).size == 4
 
   # Axe (:ns ou :ew) qui doit marquer l'arrêt au STOP, ou nil.
   def stop_axis(kx, ky)
-    return nil unless ring?(kx, ky) && !corner?(kx, ky)
+    arms = @city.arms(kx, ky)
+    return nil unless arms.size == 3
 
-    ky.zero? || ky == @city.blocks_y ? :ns : :ew
+    missing = City::DIRS - arms
+    missing.first[0].zero? ? :ns : :ew
   end
 
   def update(dt)
@@ -240,6 +262,72 @@ class Scenery
     end
   end
 
+  # Les quais : lampadaires côté route, arbres, bancs tournés vers l'eau ;
+  # lampadaires sur les ponts.
+  def place_quays
+    t = Config::TILE
+    p = City::PERIOD
+    y0 = @city.river_y0
+    q = City::QUAY
+    banks = [
+      # [y de la bordure, direction de la route, y du banc, regard du banc, y des arbres]
+      [y0 * t, -1, (y0 + q) * t - 7, 1, y0 * t + 15],
+      [(y0 + City::BLOCK) * t, 1, (y0 + City::BLOCK - q) * t + 7, -1, (y0 + City::BLOCK) * t - 15]
+    ]
+    @city.blocks_x.times do |bi|
+      x0 = bi * p + City::ROAD
+      banks.each do |curb, dy, bench_y, look, tree_y|
+        [3, 9].each { |i| add(Lamp.new((x0 + i) * t + 8.0, (curb - dy * CURB_LAMP).to_f, 0, dy), POLE_R) }
+        [6, 12].each do |i|
+          add(new_tree((x0 + i) * t + 8.0, tree_y.to_f, @rng.rand(0.85..1.1), :h), TRUNK_R) if @rng.rand < 0.8
+        end
+        [4, 10].each { |i| add_bench((x0 + i) * t + 8.0, bench_y.to_f, 0, look) if @rng.rand < 0.6 }
+      end
+    end
+    City::BRIDGES.each do |kx|
+      [3, 8, 12].each do |r|
+        y = (y0 + r) * t + 8.0
+        add(Lamp.new((kx * p) * t - 5.0, y, 1, 0), POLE_R)
+        add(Lamp.new((kx * p + City::ROAD) * t + 5.0, y, -1, 0), POLE_R)
+      end
+    end
+  end
+
+  # Station-service : deux îlots de pompes sous un grand auvent, et le totem
+  # des prix au coin de la cour, tourné vers la rue.
+  def place_stations
+    t = Config::TILE
+    @city.stations.each do |st|
+      x = st.tx * t
+      y = st.ty * t
+      add(Canopy.new(x + 24.0, y + 16.0, x + 168.0, y + 112.0))
+      [40, 88].each do |iy|
+        island = Island.new(x + 62.0, y + iy - 3.0, x + 130.0, y + iy + 3.0)
+        circles = (0..8).map { |k| [x + 66.0 + k * 7.5, y + iy.to_f, 3.5] }
+        add(island, *circles)
+        [76, 116].each { |ix| add(Pump.new(x + ix.to_f, y + iy.to_f)) }
+        [72, 120].each { |ix| @glow_points << [x + ix.to_f, y + iy.to_f, CANOPY_Z[0] - 1, 80.0] }
+      end
+      add(Totem.new(x + 12.0, y + 6.0, 0, -1), [x + 8.0, y + 6.0, 3.0], [x + 16.0, y + 6.0, 3.0])
+    end
+  end
+
+  # Parvis de l'hôpital : arbres en bacs et bancs.
+  def place_plazas
+    t = Config::TILE
+    City::SPECIAL_BLOCKS.each do |(bi, bj), kind|
+      next unless kind == :hospital
+
+      bx, by = @city.block_origin(bi, bj)
+      ix = (bx + City::SIDEWALK) * t
+      iy = (by + City::SIDEWALK) * t
+      [24, 72, 120, 168].each_with_index do |dx, k|
+        add(new_tree(ix + dx.to_f, iy + 20.0, 1.0), TRUNK_R) if k.even?
+        add_bench(ix + dx.to_f, iy + 44.0, 0, -1) if k.odd?
+      end
+    end
+  end
+
   # Un feu à chaque coin de carrefour, pour la circulation qui arrive
   # (on roule à droite : le feu est au coin avant droit). Sur la route du
   # tour de ville : STOP pour la rue qui arrive, panneau "passage piétons"
@@ -252,7 +340,7 @@ class Scenery
       (0..@city.blocks_y).each do |ky|
         ix = kx * p
         iy = ky * p
-        next if corner?(kx, ky)
+        next if @city.arms(kx, ky).size < 3
 
         offset = intersection_offset(kx, ky) # carrefours désynchronisés
         stop = stop_axis(kx, ky)
@@ -264,6 +352,7 @@ class Scenery
           [[ix + r, iy - 1], [(ix + r) * t + 5, iy * t - 5], [1, 0], :ew]         # vers l'ouest
         ].each do |(tx, ty), (x, y), (fx, fy), axis|
           next unless @city.kind(tx, ty) == :sidewalk
+          next unless @city.link?(kx, ky, fx, fy) # la rue d'où arrivent ces voitures
 
           if stop
             add(Sign.new(x.to_f, y.to_f, fx, fy, axis == stop ? :stop : :crossing), POLE_R)

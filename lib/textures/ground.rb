@@ -106,11 +106,12 @@ module Textures
     c.to_image
   end
 
-  # Bordure de trottoir du côté de la route.
+  # Bordure de trottoir du côté de la route : arête claire (la marche
+  # elle-même est en volume, voir curb_face).
   def curb(side)
     c = Canvas.new(T, T)
-    dark  = [104, 102, 98, 255]
-    light = [204, 202, 196, 255]
+    dark  = [214, 212, 206, 255]
+    light = [194, 192, 186, 255]
     T.times do |i|
       case side
       when :left   then c.set(0, i, dark);     c.set(1, i, light)
@@ -119,6 +120,104 @@ module Textures
       when :bottom then c.set(i, T - 1, dark); c.set(i, T - 2, light)
       end
     end
+    c.to_image
+  end
+
+  # Face verticale d'une bordure de trottoir (2 px de haut à l'écran : on
+  # n'y voit que la teinte). lit : tournée vers la lumière (haut-gauche).
+  def curb_face(lit)
+    c = Canvas.new(T, T)
+    base = lit ? [186, 184, 178, 255] : [128, 126, 122, 255]
+    T.times { |y| T.times { |x| c.set(x, y, y > 11 ? shade(base, -18) : base) } }
+    c.to_image
+  end
+
+  WATER = [[38, 84, 104, 255], [42, 92, 112, 255], [34, 78, 98, 255], [46, 98, 118, 255]].freeze
+
+  # Eau du fleuve : bleu-vert sombre, petites vagues claires (la texture
+  # défile dans le shader du sol).
+  def water(seed)
+    rng = Random.new(seed)
+    c = Canvas.new(T, T)
+    noise(c, rng, WATER, 0.5)
+    rng.rand(2..3).times do
+      x = rng.rand(T)
+      y = rng.rand(T)
+      len = rng.rand(2..4)
+      len.times { |i| c.set((x + i) % T, y, [96, 146, 162, 255]) }
+      c.set((x + 1) % T, (y + 1) % T, [70, 120, 140, 255])
+    end
+    c.to_image
+  end
+
+  # Mur de quai en pierres de taille (rangs de 4 px, joints décalés),
+  # couronnement clair en haut, traces d'humidité en bas.
+  def quay_wall(seed, lit)
+    rng = Random.new(seed)
+    c = Canvas.new(T, T)
+    base = lit ? [168, 156, 132, 255] : [124, 114, 96, 255]
+    T.times do |y|
+      row = y / 4
+      T.times do |x|
+        joint = y % 4 == 3 || (x + (row.odd? ? 4 : 0)) % 8 == 7
+        col = joint ? shade(base, -34) : shade(base, [0, 0, -6, 6].sample(random: rng))
+        col = shade(col, 22) if y < 2 # couronnement
+        col = shade(col, -26) if y > 12 # humide, près de l'eau
+        c.set(x, y, col)
+      end
+    end
+    c.to_image
+  end
+
+  # Flanc d'un pont de pierre : une arche (partie "part" sur "parts" cases
+  # de large), l'ouverture sombre au-dessus de l'eau, claveaux autour.
+  def bridge_arch(part, parts, lit)
+    c = Canvas.new(T, T)
+    base = lit ? [178, 166, 140, 255] : [132, 122, 102, 255]
+    w = parts * T
+    cx = w / 2.0
+    rx = w / 2.0 - 5
+    ry = 11.0
+    T.times do |y|
+      T.times do |x|
+        gx = part * T + x # position dans toute l'arche
+        d = ((gx + 0.5 - cx) / rx)**2 + ((y + 0.5 - T) / ry)**2 # ellipse posée sur l'eau
+        col = if d < 1.0 then [26, 34, 38, 255]                       # sous l'arche
+              elsif d < 1.35 then shade(base, (gx / 3).even? ? 10 : -12) # claveaux
+              else
+                joint = y % 4 == 3 || (gx + ((y / 4).odd? ? 4 : 0)) % 8 == 7
+                joint ? shade(base, -30) : base
+              end
+        col = shade(base, 26) if y < 2 # corniche
+        c.set(x, y, col)
+      end
+    end
+    c.to_image
+  end
+
+  # Sol de parking / de station : béton clair en grandes dalles.
+  def lot(seed)
+    rng = Random.new(seed)
+    c = Canvas.new(T, T)
+    noise(c, rng, [[118, 118, 120, 255], [112, 112, 114, 255], [124, 124, 126, 255]], 0.7)
+    T.times { |i| c.set(i, 0, [100, 100, 102, 255]); c.set(0, i, [100, 100, 102, 255]) }
+    rng.rand(0..2).times { c.set(rng.rand(T), rng.rand(T), [96, 94, 92, 255]) } # taches d'huile
+    c.to_image
+  end
+
+  # Ligne blanche d'une place de parking, sur le bord gauche / droit.
+  def stall_line(side)
+    c = Canvas.new(T, T)
+    T.times { |y| c.set(side == :left ? 0 : T - 1, y, [226, 226, 218, 255]) }
+    c.to_image
+  end
+
+  # Parvis : dalles de pierre claire, plus grandes que celles du trottoir.
+  def plaza(seed)
+    rng = Random.new(seed)
+    c = Canvas.new(T, T)
+    noise(c, rng, [[196, 188, 170, 255], [190, 182, 164, 255], [202, 194, 176, 255]], 0.7)
+    T.times { |i| c.set(i, 0, [168, 160, 144, 255]); c.set(0, i, [168, 160, 144, 255]) }
     c.to_image
   end
 end

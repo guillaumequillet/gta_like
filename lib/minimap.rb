@@ -13,6 +13,9 @@ class Minimap
     road:     [62, 62, 68],
     sidewalk: [148, 146, 140],
     park:     [70, 128, 62],
+    water:    [52, 104, 140],
+    plaza:    [186, 178, 160],
+    lot:      [110, 110, 114],
     outside:  [30, 30, 30]
   }.freeze
 

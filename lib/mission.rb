@@ -120,6 +120,7 @@ class Mission
     (0..@city.blocks_x).each do |kx|
       cx, = @city.intersection_center(kx, 0) # milieu de la route verticale
       @city.blocks_y.times do |by|
+        next unless @city.link?(kx, by, 0, 1) # pas de route au-dessus de l'eau
         y = (by * City::PERIOD + City::ROAD + City::BLOCK / 2.0) * t
         spots << [cx + lane, y, 0]   # voie montante
         spots << [cx - lane, y, 180] # voie descendante

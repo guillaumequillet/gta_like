@@ -26,11 +26,18 @@ class Canvas
     @pixels.flatten.pack("C*")
   end
 
-  # tileable: true évite les lignes parasites entre tuiles,
-  # retro: true garde les pixels nets quand on agrandit.
-  def to_image
-    Gosu::Image.new(self, tileable: true, retro: true)
-  end
+  # Image finie : ses pixels, figés une fois pour toutes. Ce n'est pas une
+  # Gosu::Image : ces images ne servent qu'à OpenGL (atlas, tuiles du sol),
+  # et relire les pixels d'une Gosu::Image (to_blob) les redemande à la
+  # carte graphique, très lentement (c'était l'essentiel du chargement).
+  def to_image = Picture.new(@columns, @rows, to_blob.freeze)
+end
+
+# Image prête à l'emploi : largeur, hauteur, pixels RGBA (comme une Gosu::Image
+# pour Gosu::Image.new, l'atlas et les tuiles du sol).
+Picture = Struct.new(:width, :height, :to_blob) do
+  def columns = width
+  def rows = height
 end
 
 module Textures
@@ -91,7 +98,7 @@ module Textures
     c = Canvas.new(w, h)
     fill_ellipse(c, w / 2.0 - 0.5, h / 2.0 - 0.5, w / 2.0, h / 2.0, [0, 0, 0, 55])
     fill_ellipse(c, w / 2.0 - 0.5, h / 2.0 - 0.5, w / 2.0 - 2, h / 2.0 - 2, [0, 0, 0, 75])
-    Gosu::Image.new(c, retro: true)
+    c.to_image
   end
 
   # Contour sur le bord de l'image elle-même.

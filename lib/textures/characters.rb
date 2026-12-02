@@ -55,7 +55,7 @@ module Textures
   #   foulée -1, 0, 1 : jambes / bras dans le cycle de marche.
   def person_sheet(look)
     (0..4).to_a.product([-1, 0, 1]).to_h do |view, stride|
-      [[view, stride], Gosu::Image.new(person(look, view, stride), retro: true)]
+      [[view, stride], person(look, view, stride).to_image]
     end
   end
 

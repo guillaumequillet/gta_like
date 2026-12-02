@@ -14,8 +14,16 @@ class Buildings
     brick:    [[true, false], [true, false, false]],
     beige:    [[true, false], [true, true, false]],
     slate:    [[true]], # mur-rideau : vitré partout
-    copper:   [[true, false], [true, false, false]]
+    copper:   [[true, false], [true, false, false]],
+    hospital: [[true]],
+    market:   [[false]], # (étage du supermarché : mur plein, sous la grande enseigne)
+    kiosk:    [[true]]
   }.freeze
+
+  # Commerces dont la vitrine a un store (l'enseigne passe au-dessus).
+  AWNING_SHOPS = %i[cafe boulangerie fleuriste].freeze
+  # Grandes enseignes, en haut de la façade (lettres doublées).
+  BIG_SIGNS = %i[supermarche hopital].freeze
 
   # Une portion de mur d'une case de large : de a vers b (vus de l'extérieur,
   # de gauche à droite), avec une image par étage visible.
@@ -24,7 +32,11 @@ class Buildings
 
   # Un bâtiment prêt à dessiner : hauteur (px), tuiles du toit
   # ([[x, y, images]]), murs par côté ({ north: [Wall...] }), équipements.
-  Entry = Struct.new(:building, :height, :roof, :walls, :props)
+  Entry = Struct.new(:building, :height, :roof, :walls, :props, :signs)
+
+  # Enseigne posée sur une façade : de a vers b (vus de l'extérieur, de
+  # gauche à droite), de z0 à z1, tournée vers "side" ; img : son dessin.
+  Sign = Struct.new(:ax, :ay, :bx, :by, :side, :z0, :z1, :img)
 
   # Équipement posé sur un toit : une boîte (emprise x0..x1, y0..y1, hauteur h
   # au-dessus du toit), avec une image pour le dessus et la couleur des côtés.
@@ -72,7 +84,8 @@ class Buildings
       east:  (0...b.th).map { |i| wall(b, style, i, b.tx + b.tw, b.ty + i, x1, y0 + (i + 1) * t, x1, y0 + i * t) }
     }
     walls.each_value(&:compact!)
-    Entry.new(b, b.floors * FLOOR, roof_tiles(b), walls, roof_props(b))
+    props = b.style == :hospital ? [] : roof_props(b) # (hélisurface sur le toit de l'hôpital)
+    Entry.new(b, b.floors * FLOOR, roof_tiles(b), walls, props, shop_signs(b, walls))
   end
 
   # Un segment de mur (colonne n° col de la façade) ; si la case voisine est
@@ -87,10 +100,13 @@ class Buildings
     shop = false
     floors = (start...b.floors).map do |f|
       kind = has_window ? :window : plain
-      kind = ground_floor_kind || kind if f.zero?
+      if f.zero?
+        kind = b.shop ? :shop : ground_floor_kind || kind # commerce : vitrines tout le long
+      end
       shop = true if kind == :shop
       [f, facade(name, kind), kind]
     end
+    shop = AWNING_SHOPS.include?(b.shop) if b.shop
     Wall.new(ax, ay, bx, by, floors, shop ? awning : nil)
   end
 
@@ -105,7 +121,7 @@ class Buildings
 
   def facade(style, kind)
     variants = @facades[[style, kind]] ||= Array.new(4) do |i|
-      Textures.facade(style, 9000 + City::ROOF_STYLES.index(style) * 50 + i * 7 + kind.length, kind)
+      Textures.facade(style, 9000 + Textures::ROOF_COLORS.keys.index(style) * 50 + i * 7 + kind.length, kind)
     end
     variants.sample(random: @rng)
   end
@@ -167,11 +183,42 @@ class Buildings
     Prop.new(x0, y0, x0 + w, y0 + h, spec[:h], top, base)
   end
 
+  # Enseignes d'un commerce : une au milieu de chaque façade sur rue (toute
+  # la façade est visible depuis le rez-de-chaussée), si elle y tient.
+  def shop_signs(b, walls)
+    return [] unless b.shop
+
+    big = BIG_SIGNS.include?(b.shop)
+    img = Textures.shop_sign(b.shop, big ? 3 : 1)
+    side_len = { north: b.tw, south: b.tw, east: b.th, west: b.th }
+    walls.filter_map do |side, list|
+      next if list.size < side_len[side] || list.any? { |w| w.floors.first[0] != 0 }
+
+      # extrémités de la façade : le début (a) qui ne suit aucun mur, la fin (b)
+      la = list.map { |w| [w.ax, w.ay] } - list.map { |w| [w.bx, w.by] }
+      rb = list.map { |w| [w.bx, w.by] } - list.map { |w| [w.ax, w.ay] }
+      (lx, ly), (rx, ry) = la.first, rb.first
+      len = Math.hypot(rx - lx, ry - ly)
+      next if len < img.width + 4
+
+      ux = (rx - lx) / len
+      uy = (ry - ly) / len
+      off = (len - img.width) / 2.0
+      if big
+        z1 = [FLOOR * 1.5 + img.height / 2.0, b.floors * FLOOR].min # au premier étage : vue de la rue
+      else
+        z1 = list.first.awning ? 23.0 + img.height : 24.5
+      end
+      Sign.new(lx + ux * off, ly + uy * off, lx + ux * (off + img.width), ly + uy * (off + img.width),
+               side, z1 - img.height, z1, img)
+    end
+  end
+
   # Tuiles de toit générées une fois par (style, bords), en 3 variantes.
   def roof_tile(style, edges)
     variants = @roof_cache[[style, edges]] ||= Array.new(3) do |i|
       mask = %i[top bottom left right].each_with_index.sum { |s, bit| edges.include?(s) ? 1 << bit : 0 }
-      Textures.roof(style, 5000 + City::ROOF_STYLES.index(style) * 100 + mask * 4 + i, edges)
+      Textures.roof(style, 5000 + Textures::ROOF_COLORS.keys.index(style) * 100 + mask * 4 + i, edges)
     end
     variants.sample(random: @rng)
   end

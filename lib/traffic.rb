@@ -2,7 +2,8 @@ require_relative "car"
 
 # Circulation automatique.
 #
-# Les routes forment une grille de carrefours (kx, ky). Une voiture roule sur
+# Les routes forment une grille de carrefours (kx, ky), reliés par des
+# tronçons (City#link? : pas au-dessus de la rivière, sauf sur les ponts). Une voiture roule sur
 # la voie de droite vers le carrefour suivant, où elle va tout droit, tourne
 # à gauche ou à droite (choisi à l'avance, pour ralentir à temps).
 #
@@ -94,7 +95,6 @@ class Traffic
   # ------------------------------------------------------------ géométrie
 
   def center(kx, ky) = @city.intersection_center(kx, ky)
-  def inside?(kx, ky) = @city.intersection?(kx, ky)
   def right(d) = [-d[1], d[0]]
   def left(d) = [d[1], -d[0]]
 
@@ -138,9 +138,9 @@ class Traffic
     drv.kx = kx
     drv.ky = ky
     options = []
-    options += [:straight] * 2 if inside?(kx + d[0], ky + d[1])
-    options << :right if inside?(kx + right(d)[0], ky + right(d)[1])
-    options << :left  if inside?(kx + left(d)[0], ky + left(d)[1])
+    options += [:straight] * 2 if @city.link?(kx, ky, *d)
+    options << :right if @city.link?(kx, ky, *right(d))
+    options << :left  if @city.link?(kx, ky, *left(d))
     drv.turn = options.sample(random: @rng) || :straight
     drv.dir2 = { straight: d, right: right(d), left: left(d) }[drv.turn]
     drv.entry = entry_point(kx, ky, d)
@@ -479,7 +479,7 @@ class Traffic
       d = DIRS.sample(random: @rng)
       nkx = kx + d[0]
       nky = ky + d[1]
-      next unless inside?(nkx, nky)
+      next unless @city.link?(kx, ky, *d)
 
       ax, ay = exit_point(kx, ky, d)
       bx, by = stop_point(nkx, nky, d)

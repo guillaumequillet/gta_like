@@ -324,8 +324,8 @@ class Crowd
   def cross(p)
     sx, sy = corner_sides(p.corner)
     options = []
-    options << :x if (p.bi + sx).between?(0, @city.blocks_x - 1)
-    options << :y if (p.bj + sy).between?(0, @city.blocks_y - 1)
+    options << :x if @city.block?(p.bi + sx, p.bj)
+    options << :y if @city.block?(p.bi, p.bj + sy) # (pas vers la rivière)
     return false if options.empty?
 
     road = City::ROAD * Config::TILE
@@ -363,6 +363,7 @@ class Crowd
       tries += 1
       bi = @rng.rand(@city.blocks_x)
       bj = @rng.rand(@city.blocks_y)
+      next unless @city.block?(bi, bj)
       c = @rng.rand(4)
       dir = @rng.rand < 0.5 ? 1 : -1
       inset = 16 + @rng.rand(-4.0..4.0)

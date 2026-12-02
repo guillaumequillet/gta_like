@@ -1,14 +1,14 @@
 require_relative "gl_util"
 require_relative "glow"
 
-# Une grande texture (1024 x 1024) qui regroupe toutes les petites images
+# Une grande texture (2048 x 2048) qui regroupe toutes les petites images
 # du monde (façades, toits, arbres, personnages...). Les images y sont rangées
 # en "étagères" : de gauche à droite, puis on passe à la ligne.
 # Avantage : une seule texture pour presque tout le monde -> peu de
 # changements d'état, et le tampon de profondeur gère tous les recouvrements.
 # Elle a une jumelle, la texture de lumière (voir Glow), rangée pareil.
 class Atlas
-  SIZE = 1024
+  SIZE = 2048
   # Autour de chaque image, on recopie ses bords sur PAD pixels : vues de loin
   # (versions réduites de la texture), les images voisines ne se mélangent
   # pas. Les positions sont alignées sur des multiples de ALIGN.

@@ -5,7 +5,12 @@ généré par le code (textures, ville, sons).
 
 - Vue poursuite en 3D façon GTA 3, rendu pixel art net (basse résolution agrandie)
 - Cycle jour / nuit : lampadaires, phares, fenêtres allumées, ciel étoilé
-- Ville procédurale : bâtiments en 3D, mobilier urbain, feux tricolores
+- Ville procédurale : bâtiments en 3D, mobilier urbain, feux tricolores,
+  trottoirs en relief
+- Un fleuve traverse la ville : quais avec promenade et parapets, deux ponts
+  de pierre à arches, eau qui coule
+- Commerces à enseigne (boulangerie, pharmacie, café...), supermarché avec
+  parking, station-service (auvent, pompes, totem des prix), hôpital
 - Voitures et camionnettes à la physique arcade (dérapages, chocs)
 - Trafic qui respecte les feux, piétons qui traversent aux passages piétons
 

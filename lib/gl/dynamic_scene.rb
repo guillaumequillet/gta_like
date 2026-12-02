@@ -45,7 +45,7 @@ class DynamicScene
       # caméra dans le feuillage : on ne le dessine pas (il boucherait la vue)
       return if Math.hypot(it.x - camera.eye[0], it.y - camera.eye[1]) < 26 * s
 
-      opaque.standing([it.x, it.y, 0.0], Textures::TREE_W * s, Textures::TREE_H * s, right, up,
+      opaque.standing([it.x, it.y, @scenery.ground_z(it.x, it.y)], Textures::TREE_W * s, Textures::TREE_H * s, right, up,
                       @atlas.add(it.sprite))
     when Scenery::Sign
       add_falling_sign(opaque, it) if it.fallen
@@ -106,19 +106,20 @@ class DynamicScene
     rx, ry = Geom.right(camera.heading) # droite de l'écran, au sol
 
     people.each do |p, down|
+      gz = @scenery.ground_z(p.x, p.y)
       if down # corps au sol : toujours à plat
         img, alpha = p.sprite
-        ground.flat_rot(p.x, p.y, 0, img.width, img.height, p.angle, @atlas.add(img), [1, 1, 1, alpha])
+        ground.flat_rot(p.x, p.y, gz, img.width, img.height, p.angle, @atlas.add(img), [1, 1, 1, alpha])
         next
       end
 
-      ground.flat_rot(p.x, p.y, 0, 9, 9, 0, shadow_uv) # ombre ronde
+      ground.flat_rot(p.x, p.y, gz, 9, 9, 0, shadow_uv) # ombre ronde
       # angle entre la direction du personnage et la caméra (0 = il nous fait face)
       rel = (Gosu.angle(p.x, p.y, camera.eye[0], camera.eye[1]) - p.angle) % 360
       view = ((rel + 22.5) / 45).floor % 8
       mirror = view > 4
       img = p.sheet[[mirror ? 8 - view : view, p.stride]]
-      opaque.billboard(p.x, p.y, img.width, img.height, rx, ry, @atlas.add(img), mirror, z: p.bob)
+      opaque.billboard(p.x, p.y, img.width, img.height, rx, ry, @atlas.add(img), mirror, z: gz + p.bob)
     end
   end
 
@@ -133,7 +134,7 @@ class DynamicScene
     face = Mesh::FACE_OF[[l.fx, l.fy]]
     sides = Mesh.sides(@white, LIGHT_DARK).merge(face => [@atlas.add(@scenery.art[:light_faces][state]), Mesh::WHITE])
     top = [@atlas.add(@scenery.light_top(face, state)), Mesh::WHITE]
-    z0, z1 = Scenery::LIGHT_HEAD
+    z0, z1 = Scenery::LIGHT_HEAD.map { |z| z + @scenery.ground_z(l.x, l.y) }
     mesh.box(l.x - hx, l.y - hy, l.x + hx, l.y + hy, z0, z1, sides, top)
   end
 
@@ -150,9 +151,10 @@ class DynamicScene
     lamp = it.is_a?(Scenery::Lamp)
     len = lamp ? Scenery::POLE_H : Scenery::LIGHT_HEAD.last
     axis, side = falling_axes(it, @scenery.tilt(it))
-    mesh.beam([it.x, it.y, 0.0], axis, len, 1.0, side, @white, WorldMesh::POLE)
+    gz = @scenery.ground_z(it.x, it.y)
+    mesh.beam([it.x, it.y, gz], axis, len, 1.0, side, @white, WorldMesh::POLE)
     # tête (lampe ou boîtier du feu) au bout du poteau
-    head_base = [it.x + axis[0] * (len - 3), it.y + axis[1] * (len - 3), axis[2] * (len - 3)]
+    head_base = [it.x + axis[0] * (len - 3), it.y + axis[1] * (len - 3), gz + axis[2] * (len - 3)]
     mesh.beam(head_base, axis, 5.0, lamp ? 2.5 : 2.2, side, @white, lamp ? WorldMesh::HEAD : LIGHT_DARK)
   end
 
@@ -165,10 +167,11 @@ class DynamicScene
     ey = it.y + uy * len
     px = -uy * 1.2
     py = ux * 1.2
-    mesh.quad([it.x - px, it.y - py, 0], [it.x + px, it.y + py, 0], [ex + px, ey + py, 0], [ex - px, ey - py, 0],
+    z = @scenery.ground_z(it.x, it.y)
+    mesh.quad([it.x - px, it.y - py, z], [it.x + px, it.y + py, z], [ex + px, ey + py, z], [ex - px, ey - py, z],
               @white, Mesh::UP, WorldMesh::POLE)
     head = lamp ? @scenery.art[:lamp_head] : @scenery.light_top(:north, :red)
-    mesh.flat_rot(ex, ey, 0, head.width * 1.3, head.height * 1.3, it.fallen, @atlas.add(head))
+    mesh.flat_rot(ex, ey, z, head.width * 1.3, head.height * 1.3, it.fallen, @atlas.add(head))
   end
 
   # Panneau arraché : le poteau bascule (puis reste couché), la plaque à
@@ -180,7 +183,7 @@ class DynamicScene
     plates = @scenery.art[:sign_plates][it.kind]
     w = plates[:front].width
     lift = 1.2 # couché : au-dessus du sol (le poteau a une épaisseur)
-    base = [it.x, it.y, lift * Math.sin(Geom.rad(tilt))]
+    base = [it.x, it.y, @scenery.ground_z(it.x, it.y) + lift * Math.sin(Geom.rad(tilt))]
     r0 = [it.fy.to_f, -it.fx.to_f, 0.0]
     d = Geom.dot(r0, axis)
     right = Geom.normalize(r0.zip(axis).map { |p, q| p - q * d }) || side

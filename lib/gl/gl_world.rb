@@ -68,7 +68,7 @@ class GLWorld
     build_world
     @sky = SkyDome.new
     @skid_layer = SkidLayer.new
-    @car_renderer = CarRenderer.new
+    @car_renderer = CarRenderer.new(@city)
     build_fbo
     @blit_vao = GLUtil.vertex_array(GLUtil.vertex_buffer([-1, -1, 0, 0, 1, -1, 1, 0, 1, 1, 1, 1,
                                                           -1, -1, 0, 0, 1, 1, 1, 1, -1, 1, 0, 1]),
@@ -83,18 +83,25 @@ class GLWorld
   def build_ground
     t = Config::TILE
     layers = {}.compare_by_identity # image Gosu -> numéro de couche
-    @tilemap.each_tile { |_, _, img| layers[img] ||= layers.size }
+    @tilemap.each_tile { |_, _, _, img| layers[img] ||= layers.size }
+    @tilemap.each_face { |*, img| layers[img] ||= layers.size }
     @ground_tex = tile_array(layers.keys.map(&:to_blob).join, layers.size)
 
     verts = []
-    @tilemap.each_tile do |tx, ty, img|
+    @tilemap.each_tile do |tx, ty, z, img|
       n = layers[img]
       x0 = tx * t
       y0 = ty * t
       x1 = x0 + t
       y1 = y0 + t
-      verts.push(x0, y0, 0, 0, 0, n, x1, y0, 0, 1, 0, n, x1, y1, 0, 1, 1, n,
-                 x0, y0, 0, 0, 0, n, x1, y1, 0, 1, 1, n, x0, y1, 0, 0, 1, n)
+      verts.push(x0, y0, z, 0, 0, n, x1, y0, z, 1, 0, n, x1, y1, z, 1, 1, n,
+                 x0, y0, z, 0, 0, n, x1, y1, z, 1, 1, n, x0, y1, z, 0, 1, n)
+    end
+    # faces verticales (bordures, quais, ponts) : texture du haut vers le bas
+    @tilemap.each_face do |(ax, ay), (bx, by), lo, hi, img|
+      n = layers[img]
+      verts.push(ax, ay, hi, 0, 0, n, bx, by, hi, 1, 0, n, bx, by, lo, 1, 1, n,
+                 ax, ay, hi, 0, 0, n, bx, by, lo, 1, 1, n, ax, ay, lo, 0, 1, n)
     end
     @ground_count = verts.size / 6
     @ground_vao = GLUtil.vertex_array(GLUtil.vertex_buffer(verts), [[0, 3], [1, 3]])
@@ -186,16 +193,21 @@ class GLWorld
     # 0. Le ciel, en fond.
     @sky.draw(matrix, camera.eye, @lights)
 
-    # 1. Sol puis traces de pneus (dans l'ordre, sans profondeur).
-    glDisable(GL_DEPTH_TEST)
+    # 1. Sol (en relief : trottoirs, quais, avec la profondeur), puis traces
+    #    de pneus (sans profondeur, posées par-dessus).
+    glEnable(GL_DEPTH_TEST)
+    glDepthFunc(GL_LEQUAL)
     @ground_prog.use
     @ground_prog.matrix("u_camera", matrix)
     @lights.apply(@ground_prog)
+    @ground_prog.float("u_time", (Gosu.milliseconds % 600_000) / 1000.0)
+    @ground_prog.float("u_water", -City::WATER_DEPTH + 0.5)
     glActiveTexture(GL_TEXTURE0)
     glBindTexture(GL_TEXTURE_2D_ARRAY, @ground_tex)
     glBindVertexArray(@ground_vao)
     glDrawArrays(GL_TRIANGLES, 0, @ground_count)
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0)
+    glDisable(GL_DEPTH_TEST)
     @skid_layer.draw(skids, matrix, @lights)
 
     # 2. Au sol, transparent : ombres, corps, poteaux tombés.

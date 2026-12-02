@@ -82,12 +82,27 @@ module Shaders
     in vec3 v_uv;
     in vec3 v_world;
     uniform sampler2DArray u_tex;
+    uniform float u_time;  // secondes (l'eau qui coule)
+    uniform float u_water; // en dessous : surface de l'eau
     #{FOG}
     #{LIGHTING}
     out vec4 o_color;
     void main() {
       near_cut();
-      vec4 c = texture(u_tex, v_uv); // tuiles opaques (calques déjà fusionnés)
+      vec4 c;
+      if (v_world.z < u_water) {
+        // eau : la texture suit le monde et coule doucement vers l'est,
+        // avec un léger clapot (deux couches décalées)
+        vec2 p = v_world.xy / 16.0;
+        vec2 a = p + vec2(u_time * 0.05, sin(u_time * 0.7 + p.x * 0.8) * 0.04);
+        vec2 b = p * 1.3 + vec2(u_time * 0.08, 0.37);
+        vec2 dx = dFdx(p), dy = dFdy(p);
+        vec4 ca = textureGrad(u_tex, vec3(fract(a), v_uv.z), dx, dy);
+        vec4 cb = textureGrad(u_tex, vec3(fract(b), v_uv.z), dx * 1.3, dy * 1.3);
+        c = max(ca, cb * 0.97); // les vaguelettes claires des deux couches
+      } else {
+        c = texture(u_tex, v_uv); // tuiles opaques (calques déjà fusionnés)
+      }
       // le sol ne brille jamais par lui-même (peinture, fleurs : seulement éclairés)
       o_color = vec4(mix(lit(c.rgb, c.rgb, vec3(0.0)), u_fog_color, fog(v_world)), 1.0);
     }
@@ -164,6 +179,7 @@ module Shaders
     uniform mat4 u_camera;
     uniform vec3 u_car;    // x, y, angle (radians, 0 = vers le haut)
     uniform vec2 u_shift;  // décalage au sol (ombre)
+    uniform float u_lift;  // hauteur du sol sous la voiture (trottoir)
     out vec3 v_uv;
     out vec3 v_normal;
     out vec3 v_world;
@@ -188,8 +204,8 @@ module Shaders
       vec2 xy = u_car.xy + r * pos.x + f * pos.y + u_shift;
       v_uv = a_uv;
       v_normal = vec3(r * nrm.x + f * nrm.y, nrm.z);
-      v_world = vec3(xy, pos.z);
-      gl_Position = u_camera * vec4(xy, pos.z, 1.0);
+      v_world = vec3(xy, pos.z + u_lift);
+      gl_Position = u_camera * vec4(xy, pos.z + u_lift, 1.0);
     }
   GLSL
 
